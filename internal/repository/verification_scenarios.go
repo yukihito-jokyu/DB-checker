@@ -364,9 +364,57 @@ func (r *SQLiteVerificationScenarioRepository) DeleteVerificationWorkspace(ctx c
 	return nil
 }
 
+// 現在の検証ワークスペース取得
+func (r *SQLiteVerificationScenarioRepository) GetCurrentVerificationWorkspace(ctx context.Context, profileID string) (string, bool, error) {
+	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
+	if err != nil {
+		return "", false, fmt.Errorf("open verification scenario database: %w", err)
+	}
+	defer database.Close()
+
+	var scenarioID string
+	err = database.QueryRowContext(ctx, `SELECT scenario_id FROM current_verification_workspaces WHERE profile_id = ?`, profileID).Scan(&scenarioID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("query current verification workspace: %w", err)
+	}
+
+	return scenarioID, true, nil
+}
+
+// 現在の検証ワークスペース保存
+func (r *SQLiteVerificationScenarioRepository) SaveCurrentVerificationWorkspace(ctx context.Context, profileID, scenarioID string) error {
+	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
+	if err != nil {
+		return fmt.Errorf("open verification scenario database: %w", err)
+	}
+	defer database.Close()
+
+	if _, err := database.ExecContext(ctx, `INSERT INTO current_verification_workspaces (profile_id, scenario_id) VALUES (?, ?) ON CONFLICT(profile_id) DO UPDATE SET scenario_id = excluded.scenario_id`, profileID, scenarioID); err != nil {
+		return fmt.Errorf("save current verification workspace: %w", err)
+	}
+
+	return nil
+}
+
+// 現在の検証ワークスペース削除
+func (r *SQLiteVerificationScenarioRepository) DeleteCurrentVerificationWorkspace(ctx context.Context, profileID, scenarioID string) error {
+	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
+	if err != nil {
+		return fmt.Errorf("open verification scenario database: %w", err)
+	}
+	defer database.Close()
+
+	if _, err := database.ExecContext(ctx, `DELETE FROM current_verification_workspaces WHERE profile_id = ? AND scenario_id = ?`, profileID, scenarioID); err != nil {
+		return fmt.Errorf("delete current verification workspace: %w", err)
+	}
+
+	return nil
+}
+
 // 検証実行状態作成
-//
-//nolint:nlreturn // SQLiteの短命接続を直近で閉じるため。
 func (r *SQLiteVerificationScenarioRepository) CreateVerificationRun(ctx context.Context, profileID, scenarioID, runID string) error {
 	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
 	if err != nil {
@@ -376,6 +424,7 @@ func (r *SQLiteVerificationScenarioRepository) CreateVerificationRun(ctx context
 	if _, err := database.ExecContext(ctx, `INSERT INTO verification_runs (id, profile_id, scenario_id, state) VALUES (?, ?, ?, 'prepared')`, runID, profileID, scenarioID); err != nil {
 		return fmt.Errorf("insert verification run: %w", err)
 	}
+
 	return nil
 }
 
@@ -399,9 +448,27 @@ func (r *SQLiteVerificationScenarioRepository) GetVerificationRun(ctx context.Co
 	return scenarioID, state, true, nil
 }
 
+// 実行中の検証実行状態取得
+func (r *SQLiteVerificationScenarioRepository) GetActiveVerificationRun(ctx context.Context, profileID, scenarioID string) (string, string, bool, error) {
+	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
+	if err != nil {
+		return "", "", false, fmt.Errorf("open verification scenario database: %w", err)
+	}
+	defer database.Close()
+
+	var runID, state string
+	err = database.QueryRowContext(ctx, `SELECT id, state FROM verification_runs WHERE profile_id = ? AND scenario_id = ? AND state IN ('prepared', 'running', 'canceling') ORDER BY rowid DESC LIMIT 1`, profileID, scenarioID).Scan(&runID, &state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("query active verification run: %w", err)
+	}
+
+	return runID, state, true, nil
+}
+
 // 検証実行状態更新
-//
-//nolint:nlreturn // SQLiteの短命接続を直近で閉じるため。
 func (r *SQLiteVerificationScenarioRepository) UpdateVerificationRunState(ctx context.Context, profileID, runID, state string) (bool, error) {
 	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
 	if err != nil {
@@ -416,12 +483,11 @@ func (r *SQLiteVerificationScenarioRepository) UpdateVerificationRunState(ctx co
 	if err != nil {
 		return false, fmt.Errorf("count updated verification runs: %w", err)
 	}
+
 	return updated > 0, nil
 }
 
 // 検証シナリオ使用中判定
-//
-//nolint:nlreturn // SQLiteの短命接続を直近で閉じるため。
 func (r *SQLiteVerificationScenarioRepository) IsVerificationScenarioBusy(ctx context.Context, profileID, scenarioID string) (bool, error) {
 	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
 	if err != nil {
@@ -433,6 +499,7 @@ func (r *SQLiteVerificationScenarioRepository) IsVerificationScenarioBusy(ctx co
 	if err != nil {
 		return false, fmt.Errorf("check verification scenario busy state: %w", err)
 	}
+
 	return busy, nil
 }
 
@@ -459,13 +526,9 @@ func migrateVerificationScenarioDatabase(ctx context.Context, database *sql.DB) 
 	if err := database.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read verification scenario schema version: %w", err)
 	}
-	if version > 3 {
+	if version > 5 {
 		return fmt.Errorf("unsupported verification scenario schema version")
 	}
-	if version == 3 {
-		return nil
-	}
-
 	transaction, err := database.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin verification scenario migration: %w", err)
@@ -515,7 +578,29 @@ func migrateVerificationScenarioDatabase(ctx context.Context, database *sql.DB) 
 			return fmt.Errorf("add verification workspace name: %w", err)
 		}
 	}
-	if _, err := transaction.ExecContext(ctx, "PRAGMA user_version = 3"); err != nil {
+	if version < 4 {
+		if _, err := transaction.ExecContext(ctx, `CREATE TABLE current_verification_workspaces (
+		profile_id TEXT PRIMARY KEY,
+		scenario_id TEXT NOT NULL
+	)`); err != nil {
+			return fmt.Errorf("create current verification workspaces table: %w", err)
+		}
+	}
+	if _, err := transaction.ExecContext(ctx, `UPDATE verification_workspaces SET state = 'inactive' WHERE state = 'test'`); err != nil {
+		return fmt.Errorf("normalize verification workspace state: %w", err)
+	}
+	if _, err := transaction.ExecContext(ctx, `UPDATE verification_runs SET state = 'canceled' WHERE state IN ('prepared', 'running', 'canceling')`); err != nil {
+		return fmt.Errorf("cancel interrupted verification runs: %w", err)
+	}
+	if _, err := transaction.ExecContext(ctx, `DELETE FROM current_verification_workspaces`); err != nil {
+		return fmt.Errorf("reset current verification workspaces: %w", err)
+	}
+	if version < 5 {
+		if _, err := transaction.ExecContext(ctx, `CREATE UNIQUE INDEX idx_verification_runs_active_per_scenario ON verification_runs (profile_id, scenario_id) WHERE state IN ('prepared', 'running', 'canceling')`); err != nil {
+			return fmt.Errorf("create active verification run index: %w", err)
+		}
+	}
+	if _, err := transaction.ExecContext(ctx, "PRAGMA user_version = 5"); err != nil {
 		return fmt.Errorf("write verification scenario schema version: %w", err)
 	}
 	if err := transaction.Commit(); err != nil {
