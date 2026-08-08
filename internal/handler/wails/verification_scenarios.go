@@ -152,7 +152,27 @@ func (h *AppHandler) EnterVerificationWorkspace(scenarioID string) Response[Veri
 		return Fail[VerificationWorkspaceResponse](err)
 	}
 
-	return OK(VerificationWorkspaceResponse{ScenarioID: scenarioID, WorkspaceName: name, Mode: "test"})
+	return OK(VerificationWorkspaceResponse{ScenarioID: &scenarioID, WorkspaceName: &name, Mode: "test"})
+}
+
+// 現在の検証ワークスペース取得
+func (h *AppHandler) GetVerificationWorkspace() Response[VerificationWorkspaceResponse] {
+	h.logger.Debug(context.Background(), "verification workspace requested", slog.String("operation", "verification_workspace_get"))
+	if h.verificationScenarios == nil {
+		err := apperr.New(apperr.CodeScenarioStoreFailed)
+		h.logFailureWithCode("verification workspace get failed", "verification_workspace_get", err)
+
+		return Fail[VerificationWorkspaceResponse](err)
+	}
+
+	workspace, err := h.verificationScenarios.GetVerificationWorkspace(context.Background())
+	if err != nil {
+		h.logFailureWithCode("verification workspace get failed", "verification_workspace_get", err)
+
+		return Fail[VerificationWorkspaceResponse](err)
+	}
+
+	return OK(VerificationWorkspaceResponse{Mode: workspace.Mode, ScenarioID: workspace.ScenarioID, WorkspaceName: workspace.WorkspaceName, RunID: workspace.RunID, RunState: workspace.RunState})
 }
 
 // 検証ワークスペース終了

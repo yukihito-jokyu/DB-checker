@@ -106,9 +106,11 @@ type VerificationRunPreviewResponse struct {
 }
 
 type VerificationWorkspaceResponse struct {
-	ScenarioID    string `json:"scenarioId"`
-	WorkspaceName string `json:"workspaceName"`
-	Mode          string `json:"mode"`
+	ScenarioID    *string `json:"scenarioId"`
+	WorkspaceName *string `json:"workspaceName"`
+	Mode          string  `json:"mode"`
+	RunID         *string `json:"runId"`
+	RunState      *string `json:"runState"`
 }
 
 type PrepareVerificationRunRequest struct {
