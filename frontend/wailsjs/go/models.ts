@@ -1517,9 +1517,11 @@ export namespace wails {
 		}
 	}
 	export class VerificationWorkspaceResponse {
-	    scenarioId: string;
-	    workspaceName: string;
+	    scenarioId?: string;
+	    workspaceName?: string;
 	    mode: string;
+	    runId?: string;
+	    runState?: string;
 
 	    static createFrom(source: any = {}) {
 	        return new VerificationWorkspaceResponse(source);
@@ -1530,6 +1532,8 @@ export namespace wails {
 	        this.scenarioId = source["scenarioId"];
 	        this.workspaceName = source["workspaceName"];
 	        this.mode = source["mode"];
+	        this.runId = source["runId"];
+	        this.runState = source["runState"];
 	    }
 	}
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationWorkspaceResponse_ {

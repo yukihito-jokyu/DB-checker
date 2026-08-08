@@ -39,6 +39,14 @@ type VerificationScenarioDraft struct {
 	Definition   map[string]any
 }
 
+type VerificationWorkspace struct {
+	Mode          string
+	ScenarioID    *string
+	WorkspaceName *string
+	RunID         *string
+	RunState      *string
+}
+
 type VerificationRunPreviewTable struct {
 	Name               string
 	RowCount           int

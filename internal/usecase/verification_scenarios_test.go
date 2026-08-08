@@ -9,6 +9,7 @@ import (
 
 	"github.com/yukihito-jokyu/DB-checker/internal/domain"
 	apperr "github.com/yukihito-jokyu/DB-checker/internal/errors"
+	"github.com/yukihito-jokyu/DB-checker/internal/repository"
 )
 
 type verificationScenarioProfilesStub struct {
@@ -49,6 +50,15 @@ type verificationScenarioRepositoryStub struct {
 	saveWorkspaceErrors    []error
 	deleteWorkspaceCalls   int
 	deleteWorkspaceErr     error
+	currentScenarioID      string
+	currentFound           bool
+	currentErr             error
+	saveCurrentErr         error
+	deleteCurrentErr       error
+	activeRunID            string
+	activeRunState         string
+	activeRunFound         bool
+	activeRunErr           error
 	runBusy                bool
 	runBusyErr             error
 	createRunErr           error
@@ -60,6 +70,14 @@ type verificationScenarioRepositoryStub struct {
 	updateRunFound         bool
 	updateRunErr           error
 	updateRunCalls         int
+	workspaces             map[string]verificationWorkspaceState
+}
+
+type verificationWorkspaceState struct {
+	state string
+	name  string
+	found bool
+	err   error
 }
 
 type verificationWorkspaceStub struct {
@@ -133,8 +151,13 @@ func (s *verificationScenarioRepositoryStub) DeleteVerificationScenario(_ contex
 }
 
 // ワークスペース状態取得再現
-func (s *verificationScenarioRepositoryStub) GetVerificationWorkspace(_ context.Context, profileID, _ string) (string, string, bool, error) {
+func (s *verificationScenarioRepositoryStub) GetVerificationWorkspace(_ context.Context, profileID, scenarioID string) (string, string, bool, error) {
 	s.profileID = profileID
+	if s.workspaces != nil {
+		workspace := s.workspaces[scenarioID]
+
+		return workspace.state, workspace.name, workspace.found, workspace.err
+	}
 
 	return s.workspaceState, s.workspaceName, s.workspaceFound, s.workspaceErr
 }
@@ -159,6 +182,21 @@ func (s *verificationScenarioRepositoryStub) DeleteVerificationWorkspace(context
 	return s.deleteWorkspaceErr
 }
 
+// 現在のワークスペース取得再現
+func (s *verificationScenarioRepositoryStub) GetCurrentVerificationWorkspace(context.Context, string) (string, bool, error) {
+	return s.currentScenarioID, s.currentFound, s.currentErr
+}
+
+// 現在のワークスペース保存再現
+func (s *verificationScenarioRepositoryStub) SaveCurrentVerificationWorkspace(context.Context, string, string) error {
+	return s.saveCurrentErr
+}
+
+// 現在のワークスペース削除再現
+func (s *verificationScenarioRepositoryStub) DeleteCurrentVerificationWorkspace(context.Context, string, string) error {
+	return s.deleteCurrentErr
+}
+
 // 実行状態作成再現
 func (s *verificationScenarioRepositoryStub) CreateVerificationRun(_ context.Context, _ string, scenarioID, _ string) error {
 	s.createRunCalls++
@@ -170,6 +208,11 @@ func (s *verificationScenarioRepositoryStub) CreateVerificationRun(_ context.Con
 // 実行状態取得再現
 func (s *verificationScenarioRepositoryStub) GetVerificationRun(context.Context, string, string) (string, string, bool, error) {
 	return s.runScenarioID, s.runState, s.runFound, s.runErr
+}
+
+// 実行中run取得再現
+func (s *verificationScenarioRepositoryStub) GetActiveVerificationRun(context.Context, string, string) (string, string, bool, error) {
+	return s.activeRunID, s.activeRunState, s.activeRunFound, s.activeRunErr
 }
 
 // 実行状態更新再現
@@ -201,6 +244,217 @@ func (s *verificationWorkspaceStub) DeleteWorkspace(context.Context, domain.Prof
 	s.deleteCalls++
 
 	return s.deleteErr
+}
+
+// 現在の検証ワークスペース取得検証
+func TestVerificationScenarioUseCaseGetVerificationWorkspace(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	tests := []struct {
+		name         string
+		repository   verificationScenarioRepositoryStub
+		profiles     []domain.Profile
+		activeID     *string
+		profilesErr  error
+		withoutState bool
+		wantMode     string
+		wantRunID    *string
+		wantCode     apperr.Code
+	}{
+		{
+			name:     "通常モードを返す",
+			wantMode: "normal",
+		},
+		{
+			name: "testモードと実行中runを返す",
+			repository: verificationScenarioRepositoryStub{
+				currentScenarioID: "scenario-1",
+				currentFound:      true,
+				workspaceState:    "test",
+				workspaceName:     verificationWorkspaceName(profile.ID, "scenario-1"),
+				workspaceFound:    true,
+				activeRunID:       "run-1",
+				activeRunState:    "running",
+				activeRunFound:    true,
+			},
+			wantMode:  "test",
+			wantRunID: stringPointer("run-1"),
+		},
+		{
+			name:        "プロファイル読込失敗を返す",
+			profilesErr: errors.New("profiles failed"),
+		},
+		{
+			name:     "アクティブプロファイルなしを拒否する",
+			wantCode: apperr.CodeProfileNotFound,
+		},
+		{
+			name:         "状態リポジトリ未対応を拒否する",
+			withoutState: true,
+			wantCode:     apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "現在ワークスペース取得失敗を分類する",
+			repository: verificationScenarioRepositoryStub{
+				currentErr: errors.New("sqlite failed"),
+			},
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "ワークスペース取得失敗を分類する",
+			repository: verificationScenarioRepositoryStub{
+				currentScenarioID: "scenario-1",
+				currentFound:      true,
+				workspaceErr:      errors.New("sqlite failed"),
+			},
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "不正な現在ワークスペースを通常モードにする",
+			repository: verificationScenarioRepositoryStub{
+				currentScenarioID: "scenario-1",
+				currentFound:      true,
+				workspaceFound:    true,
+				workspaceState:    "inactive",
+			},
+			wantMode: "normal",
+		},
+		{
+			name: "実行中run取得失敗を分類する",
+			repository: verificationScenarioRepositoryStub{
+				currentScenarioID: "scenario-1",
+				currentFound:      true,
+				workspaceState:    "test",
+				workspaceName:     verificationWorkspaceName(profile.ID, "scenario-1"),
+				workspaceFound:    true,
+				activeRunErr:      errors.New("sqlite failed"),
+			},
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			profiles := tt.profiles
+			if profiles == nil && tt.profilesErr == nil {
+				profiles = []domain.Profile{profile}
+			}
+			activeID := tt.activeID
+			if activeID == nil && tt.profilesErr == nil && tt.wantCode != apperr.CodeProfileNotFound {
+				activeID = stringPointer(profile.ID)
+			}
+			profileRepository := verificationScenarioProfilesStub{
+				profiles: profiles,
+				activeID: activeID,
+				err:      tt.profilesErr,
+			}
+			var useCase *VerificationScenarioUseCase
+			if tt.withoutState {
+				useCase = NewVerificationScenarioUseCase(profileRepository, verificationScenarioRepositoryWithoutWorkspaceState{})
+			} else {
+				useCase = NewVerificationScenarioUseCase(profileRepository, &tt.repository)
+			}
+
+			got, getErr := useCase.GetVerificationWorkspace(context.Background())
+			if tt.wantCode != "" {
+				if !apperr.IsCode(getErr, tt.wantCode) {
+					t.Errorf("GetVerificationWorkspace() error = %v, want code %q", getErr, tt.wantCode)
+				}
+
+				return
+			}
+			if tt.profilesErr != nil {
+				if !errors.Is(getErr, tt.profilesErr) {
+					t.Errorf("GetVerificationWorkspace() error = %v, want wrapped %v", getErr, tt.profilesErr)
+				}
+
+				return
+			}
+			if getErr != nil {
+				t.Fatalf("GetVerificationWorkspace() error = %v", getErr)
+			}
+			if got.Mode != tt.wantMode {
+				t.Errorf("Mode = %q, want %q", got.Mode, tt.wantMode)
+			}
+			if !reflect.DeepEqual(got.RunID, tt.wantRunID) {
+				t.Errorf("RunID = %v, want %v", got.RunID, tt.wantRunID)
+			}
+		})
+	}
+}
+
+// 再起動後ワークスペース通常化検証
+func TestVerificationScenarioUseCaseRestartNormalizesVerificationWorkspace(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "127.0.0.1", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	stateRepository := repository.NewSQLiteVerificationScenarioRepository(t.TempDir())
+	if err := stateRepository.Initialize(context.Background()); err != nil {
+		t.Fatalf("Initialize() error = %v", err)
+	}
+	scenario, err := newVerificationScenarioDraft(t).NewVerificationScenario("scenario-1", time.Now())
+	if err != nil {
+		t.Fatalf("NewVerificationScenario() error = %v", err)
+	}
+	if err := stateRepository.CreateVerificationScenario(context.Background(), profile.ID, scenario); err != nil {
+		t.Fatalf("CreateVerificationScenario() error = %v", err)
+	}
+	profiles := verificationScenarioProfilesStub{
+		profiles: []domain.Profile{profile},
+		activeID: stringPointer(profile.ID),
+	}
+	beforeRestartWorkspace := &verificationWorkspaceStub{}
+	beforeRestartUseCase := NewVerificationScenarioUseCase(profiles, stateRepository, beforeRestartWorkspace)
+	workspaceName, err := beforeRestartUseCase.EnterVerificationWorkspace(context.Background(), scenario.ID)
+	if err != nil {
+		t.Fatalf("EnterVerificationWorkspace() error = %v", err)
+	}
+	if err := beforeRestartUseCase.PrepareVerificationRun(context.Background(), scenario.ID, "run-1"); err != nil {
+		t.Fatalf("PrepareVerificationRun() error = %v", err)
+	}
+	if err := beforeRestartUseCase.UpdateVerificationRunState(context.Background(), "run-1", "running"); err != nil {
+		t.Fatalf("UpdateVerificationRunState() error = %v", err)
+	}
+
+	if err := stateRepository.Initialize(context.Background()); err != nil {
+		t.Fatalf("restart Initialize() error = %v", err)
+	}
+	afterRestartWorkspace := &verificationWorkspaceStub{}
+	afterRestartUseCase := NewVerificationScenarioUseCase(profiles, stateRepository, afterRestartWorkspace)
+	workspace, err := afterRestartUseCase.GetVerificationWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("GetVerificationWorkspace() error = %v", err)
+	}
+	if got := workspace.Mode; got != "normal" {
+		t.Errorf("GetVerificationWorkspace() Mode = %q, want %q", got, "normal")
+	}
+	if workspace.ScenarioID != nil || workspace.WorkspaceName != nil || workspace.RunID != nil || workspace.RunState != nil {
+		t.Errorf("GetVerificationWorkspace() = %#v, want normal workspace without test fields", workspace)
+	}
+
+	gotWorkspaceName, err := afterRestartUseCase.EnterVerificationWorkspace(context.Background(), scenario.ID)
+	if err != nil {
+		t.Fatalf("EnterVerificationWorkspace() after restart error = %v", err)
+	}
+	if gotWorkspaceName != workspaceName {
+		t.Errorf("EnterVerificationWorkspace() after restart = %q, want %q", gotWorkspaceName, workspaceName)
+	}
+	if got := afterRestartWorkspace.createCalls; got != 1 {
+		t.Errorf("CreateWorkspace() calls after restart = %d, want %d", got, 1)
+	}
+	_, runState, runFound, err := stateRepository.GetVerificationRun(context.Background(), profile.ID, "run-1")
+	if err != nil {
+		t.Fatalf("GetVerificationRun() error = %v", err)
+	}
+	if !runFound {
+		t.Fatal("GetVerificationRun() found = false, want true")
+	}
+	if runState != "canceled" {
+		t.Errorf("GetVerificationRun() state = %q, want %q", runState, "canceled")
+	}
 }
 
 // 検証実行プレビューユースケース検証
@@ -1795,6 +2049,22 @@ func TestVerificationScenarioUseCaseExitVerificationWorkspace(t *testing.T) {
 
 			wantStates: []string{"inactive"}},
 
+		{name: "現在ワークスペース削除失敗",
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				workspaceFound: true,
+
+				workspaceState: "test",
+
+				deleteCurrentErr: errors.New("sqlite failed")},
+
+			wantCode: apperr.CodeScenarioStoreFailed,
+
+			wantStates: []string{"inactive"}},
+
 		{name: "終了成功",
 
 			activeID: stringPointer(profile.ID),
@@ -2066,6 +2336,176 @@ func TestVerificationScenarioUseCaseEnterVerificationWorkspaceBoundaries(t *test
 				workspaceName: verificationWorkspaceName(profile.ID, "scenario-1")},
 
 			wantCode: apperr.CodeScenarioBusy},
+
+		{name: "現在の同一シナリオは冪等に開始する",
+
+			profiles: []domain.Profile{profile},
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				currentScenarioID: "scenario-1",
+
+				currentFound: true,
+
+				workspaceFound: true,
+
+				workspaceState: "test",
+
+				workspaceName: verificationWorkspaceName(profile.ID, "scenario-1")},
+
+			wantName: verificationWorkspaceName(profile.ID, "scenario-1")},
+
+		{name: "別シナリオの実行中runがあれば切替を拒否",
+
+			profiles: []domain.Profile{profile},
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				currentScenarioID: "scenario-2",
+
+				currentFound: true,
+
+				runBusy: true},
+
+			wantCode: apperr.CodeScenarioBusy},
+
+		{name: "現在ワークスペース取得失敗を分類する",
+
+			profiles: []domain.Profile{profile},
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				currentErr: errors.New("sqlite failed")},
+
+			wantCode: apperr.CodeScenarioStoreFailed},
+
+		{name: "別シナリオの実行状態取得失敗を分類する",
+
+			profiles: []domain.Profile{profile},
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				currentScenarioID: "scenario-2",
+
+				currentFound: true,
+
+				runBusyErr: errors.New("sqlite failed")},
+
+			wantCode: apperr.CodeScenarioStoreFailed},
+
+		{name: "別シナリオを停止して切り替える",
+
+			profiles: []domain.Profile{profile},
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				currentScenarioID: "scenario-2",
+
+				currentFound: true,
+
+				workspaces: map[string]verificationWorkspaceState{
+					"scenario-2": {
+						state: "test",
+						name:  verificationWorkspaceName(profile.ID, "scenario-2"),
+						found: true,
+					},
+				}},
+
+			wantName: verificationWorkspaceName(profile.ID, "scenario-1"),
+
+			wantStates: []string{"inactive",
+
+				"creating",
+
+				"test"}},
+
+		{name: "別シナリオのworkspace取得失敗を分類する",
+
+			profiles: []domain.Profile{profile},
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				currentScenarioID: "scenario-2",
+
+				currentFound: true,
+
+				workspaces: map[string]verificationWorkspaceState{
+					"scenario-2": {
+						err: errors.New("sqlite failed"),
+					},
+				}},
+
+			wantCode: apperr.CodeScenarioStoreFailed},
+
+		{name: "別シナリオ停止の状態保存失敗を分類する",
+
+			profiles: []domain.Profile{profile},
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				currentScenarioID: "scenario-2",
+
+				currentFound: true,
+
+				saveWorkspaceErrors: []error{errors.New("sqlite failed")},
+
+				workspaces: map[string]verificationWorkspaceState{
+					"scenario-2": {
+						state: "test",
+						name:  verificationWorkspaceName(profile.ID, "scenario-2"),
+						found: true,
+					},
+				}},
+
+			wantCode: apperr.CodeScenarioStoreFailed,
+
+			wantStates: []string{"inactive"}},
+
+		{name: "別シナリオのcurrent削除失敗を分類する",
+
+			profiles: []domain.Profile{profile},
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				currentScenarioID: "scenario-2",
+
+				currentFound: true,
+
+				deleteCurrentErr: errors.New("sqlite failed")},
+
+			wantCode: apperr.CodeScenarioStoreFailed},
+
+		{name: "current保存失敗を分類する",
+
+			profiles: []domain.Profile{profile},
+
+			activeID: stringPointer(profile.ID),
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				saveCurrentErr: errors.New("sqlite failed")},
+
+			wantCode: apperr.CodeScenarioStoreFailed,
+
+			wantStates: []string{"creating",
+
+				"test"}},
 
 		{name: "deleting状態は拒否",
 
@@ -2359,6 +2799,42 @@ func TestVerificationScenarioUseCasePrepareVerificationRun(t *testing.T) {
 			wantCode: apperr.CodeScenarioStoreFailed,
 
 			wantCalls: 1},
+
+		{name: "実行中runがあれば作成を拒否",
+
+			activeID: stringPointer(profile.ID),
+
+			scenarioID: "scenario-1",
+
+			runID: "run-1",
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				workspaceFound: true,
+
+				workspaceState: "test",
+
+				runBusy: true},
+
+			wantCode: apperr.CodeScenarioBusy},
+
+		{name: "実行中run判定失敗を分類する",
+
+			activeID: stringPointer(profile.ID),
+
+			scenarioID: "scenario-1",
+
+			runID: "run-1",
+
+			repository: verificationScenarioRepositoryStub{found: true,
+
+				workspaceFound: true,
+
+				workspaceState: "test",
+
+				runBusyErr: errors.New("sqlite failed")},
+
+			wantCode: apperr.CodeScenarioStoreFailed},
 
 		{name: "run作成",
 

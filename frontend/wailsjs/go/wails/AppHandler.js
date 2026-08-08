@@ -62,6 +62,10 @@ export function GetVerificationScenario(arg1) {
   return window['go']['wails']['AppHandler']['GetVerificationScenario'](arg1);
 }
 
+export function GetVerificationWorkspace() {
+  return window['go']['wails']['AppHandler']['GetVerificationWorkspace']();
+}
+
 export function InsertTableRow(arg1) {
   return window['go']['wails']['AppHandler']['InsertTableRow'](arg1);
 }

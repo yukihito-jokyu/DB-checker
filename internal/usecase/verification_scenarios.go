@@ -37,11 +37,60 @@ type VerificationWorkspaceStateRepository interface {
 	GetVerificationWorkspace(context.Context, string, string) (string, string, bool, error)
 	SaveVerificationWorkspace(context.Context, string, string, string, string) error
 	DeleteVerificationWorkspace(context.Context, string, string) error
+	GetCurrentVerificationWorkspace(context.Context, string) (string, bool, error)
+	SaveCurrentVerificationWorkspace(context.Context, string, string) error
+	DeleteCurrentVerificationWorkspace(context.Context, string, string) error
 	CreateVerificationRun(context.Context, string, string, string) error
 	GetVerificationRun(context.Context, string, string) (string, string, bool, error)
+	GetActiveVerificationRun(context.Context, string, string) (string, string, bool, error)
 	UpdateVerificationRunState(context.Context, string, string, string) (bool, error)
 	IsVerificationScenarioBusy(context.Context, string, string) (bool, error)
 	IsVerificationRunBusy(context.Context, string, string) (bool, error)
+}
+
+// 現在の検証ワークスペース取得
+func (u *VerificationScenarioUseCase) GetVerificationWorkspace(ctx context.Context) (domain.VerificationWorkspace, error) {
+	profiles, activeID, err := u.profiles.LoadProfiles()
+	if err != nil {
+		return domain.VerificationWorkspace{}, err
+	}
+	if activeID == nil || !containsVerificationScenarioProfile(profiles, *activeID) {
+		return domain.VerificationWorkspace{}, apperr.New(apperr.CodeProfileNotFound)
+	}
+	states, ok := u.repository.(VerificationWorkspaceStateRepository)
+	if !ok {
+		return domain.VerificationWorkspace{}, apperr.New(apperr.CodeScenarioStoreFailed)
+	}
+
+	scenarioID, found, err := states.GetCurrentVerificationWorkspace(ctx, *activeID)
+	if err != nil {
+		return domain.VerificationWorkspace{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !found {
+		return domain.VerificationWorkspace{Mode: "normal"}, nil
+	}
+	state, name, found, err := states.GetVerificationWorkspace(ctx, *activeID, scenarioID)
+	if err != nil {
+		return domain.VerificationWorkspace{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !found || state != "test" || name != verificationWorkspaceName(*activeID, scenarioID) {
+		return domain.VerificationWorkspace{Mode: "normal"}, nil
+	}
+	runID, runState, runFound, err := states.GetActiveVerificationRun(ctx, *activeID, scenarioID)
+	if err != nil {
+		return domain.VerificationWorkspace{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	workspace := domain.VerificationWorkspace{
+		Mode:          "test",
+		ScenarioID:    &scenarioID,
+		WorkspaceName: &name,
+	}
+	if runFound {
+		workspace.RunID = &runID
+		workspace.RunState = &runState
+	}
+
+	return workspace, nil
 }
 
 // 検証先リポジトリ
@@ -151,6 +200,9 @@ func (u *VerificationScenarioUseCase) ExitVerificationWorkspace(ctx context.Cont
 	if err := states.SaveVerificationWorkspace(ctx, *activeID, scenarioID, name, "inactive"); err != nil {
 		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
+	if err := states.DeleteCurrentVerificationWorkspace(ctx, *activeID, scenarioID); err != nil {
+		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
 
 	return nil
 }
@@ -178,12 +230,40 @@ func (u *VerificationScenarioUseCase) EnterVerificationWorkspace(ctx context.Con
 	if !found {
 		return "", apperr.New(apperr.CodeScenarioNotFound)
 	}
+	currentScenarioID, currentFound, err := states.GetCurrentVerificationWorkspace(ctx, *activeID)
+	if err != nil {
+		return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if currentFound && currentScenarioID != scenarioID {
+		busy, err := states.IsVerificationRunBusy(ctx, *activeID, currentScenarioID)
+		if err != nil {
+			return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		}
+		if busy {
+			return "", apperr.New(apperr.CodeScenarioBusy)
+		}
+		currentState, currentName, currentExists, err := states.GetVerificationWorkspace(ctx, *activeID, currentScenarioID)
+		if err != nil {
+			return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		}
+		if currentExists && currentState == "test" {
+			if err := states.SaveVerificationWorkspace(ctx, *activeID, currentScenarioID, currentName, "inactive"); err != nil {
+				return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+			}
+		}
+		if err := states.DeleteCurrentVerificationWorkspace(ctx, *activeID, currentScenarioID); err != nil {
+			return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		}
+	}
 	state, name, exists, err := states.GetVerificationWorkspace(ctx, *activeID, scenarioID)
 	if err != nil {
 		return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
 	if exists && name != verificationWorkspaceName(*activeID, scenarioID) {
 		return "", apperr.New(apperr.CodeVerificationNamespaceFailed)
+	}
+	if currentFound && currentScenarioID == scenarioID && exists && state == "test" {
+		return name, nil
 	}
 	if exists && (state == "active" || state == "test" || state == "deleting") {
 		return "", apperr.New(apperr.CodeScenarioBusy)
@@ -202,6 +282,9 @@ func (u *VerificationScenarioUseCase) EnterVerificationWorkspace(ctx context.Con
 		return "", apperr.Wrap(apperr.CodeVerificationNamespaceFailed, err)
 	}
 	if err := states.SaveVerificationWorkspace(ctx, *activeID, scenarioID, name, "test"); err != nil {
+		return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if err := states.SaveCurrentVerificationWorkspace(ctx, *activeID, scenarioID); err != nil {
 		return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
 
@@ -244,6 +327,13 @@ func (u *VerificationScenarioUseCase) PrepareVerificationRun(ctx context.Context
 	}
 	if runFound {
 		return apperr.New(apperr.CodeValidationFailed)
+	}
+	busy, err := states.IsVerificationRunBusy(ctx, *activeID, scenarioID)
+	if err != nil {
+		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if busy {
+		return apperr.New(apperr.CodeScenarioBusy)
 	}
 	if err := states.CreateVerificationRun(ctx, *activeID, scenarioID, runID); err != nil {
 		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
