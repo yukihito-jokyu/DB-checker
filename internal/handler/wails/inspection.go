@@ -376,12 +376,11 @@ func toStatisticValueResponse(statistic domain.StatisticValue) StatisticValueRes
 }
 
 // 並び替え変換
-//
-//nolint:nlreturn // nilと変換結果を返すだけの変換関数。
 func toTableSort(request *TableSortRequest) *domain.TableSort {
 	if request == nil {
 		return nil
 	}
+
 	return &domain.TableSort{
 		Column:    request.Column,
 		Direction: domain.SortDirection(request.Direction),
@@ -389,8 +388,6 @@ func toTableSort(request *TableSortRequest) *domain.TableSort {
 }
 
 // フィルター変換
-//
-//nolint:nlreturn // 再帰的な変換を連続して扱う。
 func toFilterGroup(request *FilterGroupRequest) *domain.FilterGroup {
 	if request == nil {
 		return nil
@@ -409,6 +406,7 @@ func toFilterGroup(request *FilterGroupRequest) *domain.FilterGroup {
 			groups = append(groups, *group)
 		}
 	}
+
 	return &domain.FilterGroup{
 		Operator: domain.FilterGroupOperator(request.Operator),
 		Filters:  filters,
@@ -417,8 +415,6 @@ func toFilterGroup(request *FilterGroupRequest) *domain.FilterGroup {
 }
 
 // テーブル行レスポンス変換
-//
-//nolint:nlreturn // 行とセルを連続して変換する。
 func toTableRowsResponse(rows domain.TableRows) TableRowsResponse {
 	result := TableRowsResponse{
 		Rows:       make([]TableRowResponse, 0, len(rows.Rows)),
@@ -440,16 +436,16 @@ func toTableRowsResponse(rows domain.TableRows) TableRowsResponse {
 			Cells: cells,
 		})
 	}
+
 	return result
 }
 
 // 並び替えレスポンス変換
-//
-//nolint:nlreturn // nilと変換結果を返すだけの変換関数。
 func toTableSortResponse(sort *domain.TableSort) *TableSortRequest {
 	if sort == nil {
 		return nil
 	}
+
 	return &TableSortRequest{
 		Column:    sort.Column,
 		Direction: string(sort.Direction),
@@ -457,8 +453,6 @@ func toTableSortResponse(sort *domain.TableSort) *TableSortRequest {
 }
 
 // フィルターレスポンス変換
-//
-//nolint:nlreturn // 再帰的な変換を連続して扱う。
 func toFilterGroupResponse(group *domain.FilterGroup) *FilterGroupRequest {
 	if group == nil {
 		return nil
@@ -475,5 +469,6 @@ func toFilterGroupResponse(group *domain.FilterGroup) *FilterGroupRequest {
 	for index := range group.Groups {
 		groups = append(groups, *toFilterGroupResponse(&group.Groups[index]))
 	}
+
 	return &FilterGroupRequest{Operator: string(group.Operator), Filters: filters, Groups: groups}
 }

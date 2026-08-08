@@ -364,10 +364,9 @@ func filterOperatorAllowed(dataType string, operator FilterOperator) bool {
 }
 
 // 文字列型判定
-//
-//nolint:nlreturn // 単一の判定結果を返す。
 func isTextColumn(dataType string) bool {
 	value := strings.ToLower(dataType)
+
 	return strings.Contains(value, "char") || strings.Contains(value, "text") || strings.Contains(value, "varchar") || strings.Contains(value, "enum")
 }
 
