@@ -44,11 +44,18 @@ type verificationScenarioHandlerRepositoryStub struct {
 	workspaceName          string
 	workspaceFound         bool
 	workspaceErr           error
+	currentScenarioID      string
+	currentFound           bool
+	currentErr             error
 	saveWorkspaceErr       error
 	runScenarioID          string
 	runState               string
 	runFound               bool
 	runErr                 error
+	activeRunID            string
+	activeRunState         string
+	activeRunFound         bool
+	activeRunErr           error
 	createRunErr           error
 	updateRunFound         bool
 	updateRunErr           error
@@ -479,6 +486,21 @@ func (verificationScenarioHandlerRepositoryStub) DeleteVerificationWorkspace(con
 	return nil
 }
 
+// 現在のワークスペース取得再現
+func (s verificationScenarioHandlerRepositoryStub) GetCurrentVerificationWorkspace(context.Context, string) (string, bool, error) {
+	return s.currentScenarioID, s.currentFound, s.currentErr
+}
+
+// 現在のワークスペース保存再現
+func (verificationScenarioHandlerRepositoryStub) SaveCurrentVerificationWorkspace(context.Context, string, string) error {
+	return nil
+}
+
+// 現在のワークスペース削除再現
+func (verificationScenarioHandlerRepositoryStub) DeleteCurrentVerificationWorkspace(context.Context, string, string) error {
+	return nil
+}
+
 // 実行状態作成再現
 func (s verificationScenarioHandlerRepositoryStub) CreateVerificationRun(context.Context, string, string, string) error {
 	return s.createRunErr
@@ -487,6 +509,11 @@ func (s verificationScenarioHandlerRepositoryStub) CreateVerificationRun(context
 // 実行状態取得再現
 func (s verificationScenarioHandlerRepositoryStub) GetVerificationRun(context.Context, string, string) (string, string, bool, error) {
 	return s.runScenarioID, s.runState, s.runFound, s.runErr
+}
+
+// 実行中run取得再現
+func (s verificationScenarioHandlerRepositoryStub) GetActiveVerificationRun(context.Context, string, string) (string, string, bool, error) {
+	return s.activeRunID, s.activeRunState, s.activeRunFound, s.activeRunErr
 }
 
 // 実行状態更新再現
@@ -1166,6 +1193,27 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 		wantCode   apperr.Code
 	}{
 		{
+			name:      "現在ワークスペースの通常モードを返す",
+			operation: "get",
+			repository: verificationScenarioHandlerRepositoryStub{
+				found: true,
+			},
+		},
+		{
+			name:      "現在ワークスペース取得失敗を安全に返す",
+			operation: "get",
+			repository: verificationScenarioHandlerRepositoryStub{
+				currentErr: errors.New("sqlite failed"),
+			},
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name:       "現在ワークスペース取得の未注入を安全に返す",
+			operation:  "get",
+			useCaseNil: true,
+			wantCode:   apperr.CodeScenarioStoreFailed,
+		},
+		{
 			name:      "ワークスペース開始成功を返す",
 			operation: "enter",
 			repository: verificationScenarioHandlerRepositoryStub{
@@ -1265,9 +1313,15 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 			var errorCode string
 			var success bool
 			switch tt.operation {
+			case "get":
+				got := handler.GetVerificationWorkspace()
+				success = got.Data != nil && got.Error == nil && got.Data.Mode == "normal" && got.Data.ScenarioID == nil && got.Data.WorkspaceName == nil && got.Data.RunID == nil && got.Data.RunState == nil
+				if got.Error != nil {
+					errorCode = got.Error.Code
+				}
 			case "enter":
 				got := handler.EnterVerificationWorkspace("scenario-1")
-				success = got.Data != nil && got.Error == nil && got.Data.ScenarioID == "scenario-1" && got.Data.WorkspaceName != "" && got.Data.Mode == "test"
+				success = got.Data != nil && got.Error == nil && got.Data.ScenarioID != nil && *got.Data.ScenarioID == "scenario-1" && got.Data.WorkspaceName != nil && *got.Data.WorkspaceName != "" && got.Data.Mode == "test"
 				if got.Error != nil {
 					errorCode = got.Error.Code
 				}
@@ -1310,6 +1364,53 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 				t.Errorf("%s handler success = %v, want true; error code = %q", tt.operation, success, errorCode)
 			}
 		})
+	}
+}
+
+// testモードワークスペース応答変換検証
+func TestAppHandlerGetVerificationWorkspaceTransfersTestModeDTO(t *testing.T) {
+	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
+	repository := verificationScenarioHandlerRepositoryStub{
+		found:             true,
+		currentScenarioID: "scenario-1",
+		currentFound:      true,
+		workspaceState:    "test",
+		workspaceName:     "db_checker_v_779652abb5a9870348734e110b77a35b34146f2a4ad409e4",
+		workspaceFound:    true,
+		activeRunID:       "run-1",
+		activeRunState:    "running",
+		activeRunFound:    true,
+	}
+	handler := NewAppHandler(
+		applogger.NewWithWriter(&bytes.Buffer{}, slog.LevelDebug),
+		config.NewStore(t.TempDir()),
+		nil,
+		usecase.NewVerificationScenarioUseCase(
+			verificationScenarioHandlerProfilesStub{
+				profiles: []domain.Profile{profile},
+				activeID: stringPointer(profile.ID),
+			},
+			repository,
+			verificationScenarioHandlerWorkspaceStub{},
+		),
+	)
+
+	got := handler.GetVerificationWorkspace()
+	if got.Error != nil {
+		t.Fatalf("GetVerificationWorkspace() Error = %#v, want nil", got.Error)
+	}
+	if got.Data == nil {
+		t.Fatal("GetVerificationWorkspace() Data = nil, want test workspace")
+	}
+	want := VerificationWorkspaceResponse{
+		ScenarioID:    stringPointer("scenario-1"),
+		WorkspaceName: stringPointer("db_checker_v_779652abb5a9870348734e110b77a35b34146f2a4ad409e4"),
+		Mode:          "test",
+		RunID:         stringPointer("run-1"),
+		RunState:      stringPointer("running"),
+	}
+	if !reflect.DeepEqual(*got.Data, want) {
+		t.Errorf("GetVerificationWorkspace() Data = %#v, want %#v", *got.Data, want)
 	}
 }
 

@@ -1335,6 +1335,26 @@ func TestSQLiteVerificationScenarioRepositoryVerificationStateOpenFailures(t *te
 			},
 		},
 		{
+			name: "現在ワークスペース取得",
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				_, _, err := repository.GetCurrentVerificationWorkspace(context.Background(), "profile-1")
+
+				return err
+			},
+		},
+		{
+			name: "現在ワークスペース保存",
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				return repository.SaveCurrentVerificationWorkspace(context.Background(), "profile-1", "scenario-1")
+			},
+		},
+		{
+			name: "現在ワークスペース削除",
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				return repository.DeleteCurrentVerificationWorkspace(context.Background(), "profile-1", "scenario-1")
+			},
+		},
+		{
 			name: "実行状態作成",
 			call: func(repository *SQLiteVerificationScenarioRepository) error {
 				return repository.CreateVerificationRun(context.Background(), "profile-1", "scenario-1", "run-1")
@@ -1344,6 +1364,14 @@ func TestSQLiteVerificationScenarioRepositoryVerificationStateOpenFailures(t *te
 			name: "実行状態取得",
 			call: func(repository *SQLiteVerificationScenarioRepository) error {
 				_, _, _, err := repository.GetVerificationRun(context.Background(), "profile-1", "run-1")
+
+				return err
+			},
+		},
+		{
+			name: "実行中状態取得",
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				_, _, _, err := repository.GetActiveVerificationRun(context.Background(), "profile-1", "scenario-1")
 
 				return err
 			},
@@ -1429,6 +1457,38 @@ func TestSQLiteVerificationScenarioRepositoryVerificationStateSQLFailures(t *tes
 			want: "delete verification workspace",
 		},
 		{
+			name: "現在ワークスペース取得のクエリ失敗",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioQueryFailure,
+			},
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				_, _, err := repository.GetCurrentVerificationWorkspace(context.Background(), "profile-1")
+
+				return err
+			},
+			want: "query current verification workspace",
+		},
+		{
+			name: "現在ワークスペース保存の実行失敗",
+			script: verificationScenarioDatabaseScript{
+				exec: verificationScenarioExecFailure,
+			},
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				return repository.SaveCurrentVerificationWorkspace(context.Background(), "profile-1", "scenario-1")
+			},
+			want: "save current verification workspace",
+		},
+		{
+			name: "現在ワークスペース削除の実行失敗",
+			script: verificationScenarioDatabaseScript{
+				exec: verificationScenarioExecFailure,
+			},
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				return repository.DeleteCurrentVerificationWorkspace(context.Background(), "profile-1", "scenario-1")
+			},
+			want: "delete current verification workspace",
+		},
+		{
 			name: "実行状態作成の実行失敗",
 			script: verificationScenarioDatabaseScript{
 				exec: verificationScenarioExecFailure,
@@ -1449,6 +1509,18 @@ func TestSQLiteVerificationScenarioRepositoryVerificationStateSQLFailures(t *tes
 				return err
 			},
 			want: "query verification run",
+		},
+		{
+			name: "実行中状態取得のクエリ失敗",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioQueryFailure,
+			},
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				_, _, _, err := repository.GetActiveVerificationRun(context.Background(), "profile-1", "scenario-1")
+
+				return err
+			},
+			want: "query active verification run",
 		},
 		{
 			name: "実行状態更新の実行失敗",
@@ -1559,12 +1631,13 @@ func TestSQLiteVerificationScenarioRepositoryInitializeMigratesVersion1Database(
 	if err := database.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatalf("PRAGMA user_version query error = %v", err)
 	}
-	if version != 3 {
-		t.Errorf("user_version = %d, want 3", version)
+	if version != 5 {
+		t.Errorf("user_version = %d, want 5", version)
 	}
 	for _, table := range []string{
 		"verification_workspaces",
 		"verification_runs",
+		"current_verification_workspaces",
 	} {
 		var found bool
 		if err := database.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, table).Scan(&found); err != nil {
@@ -1580,6 +1653,124 @@ func TestSQLiteVerificationScenarioRepositoryInitializeMigratesVersion1Database(
 	}
 	if name != "既存シナリオ" {
 		t.Errorf("scenario name = %q, want %q", name, "既存シナリオ")
+	}
+}
+
+// SQLiteシナリオDBバージョン4の重複実行中Run移行検証
+func TestSQLiteVerificationScenarioRepositoryInitializeMigratesVersion4DatabaseWithDuplicateActiveRuns(t *testing.T) {
+	databasePath := filepath.Join(t.TempDir(), verificationScenarioDatabaseName)
+	database, err := sql.Open("sqlite", databasePath)
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	defer database.Close()
+
+	for _, statement := range []string{
+		`CREATE TABLE verification_workspaces (
+			profile_id TEXT NOT NULL,
+			scenario_id TEXT NOT NULL,
+			workspace_name TEXT NOT NULL DEFAULT '',
+			state TEXT NOT NULL,
+			PRIMARY KEY (profile_id, scenario_id)
+		)`,
+		`CREATE TABLE verification_runs (
+			id TEXT PRIMARY KEY,
+			profile_id TEXT NOT NULL,
+			scenario_id TEXT NOT NULL,
+			state TEXT NOT NULL
+		)`,
+		`CREATE TABLE current_verification_workspaces (
+			profile_id TEXT PRIMARY KEY,
+			scenario_id TEXT NOT NULL
+		)`,
+	} {
+		if _, err := database.ExecContext(context.Background(), statement); err != nil {
+			t.Fatalf("CREATE TABLE error = %v", err)
+		}
+	}
+	if _, err := database.ExecContext(context.Background(), `INSERT INTO verification_workspaces (profile_id, scenario_id, workspace_name, state) VALUES (?, ?, ?, ?)`, "profile-1", "scenario-1", "verification_orders", "test"); err != nil {
+		t.Fatalf("INSERT verification_workspaces error = %v", err)
+	}
+	for _, run := range []struct {
+		id    string
+		state string
+	}{
+		{
+			id:    "run-1",
+			state: "prepared",
+		},
+		{
+			id:    "run-2",
+			state: "running",
+		},
+		{
+			id:    "run-3",
+			state: "canceling",
+		},
+	} {
+		if _, err := database.ExecContext(context.Background(), `INSERT INTO verification_runs (id, profile_id, scenario_id, state) VALUES (?, ?, ?, ?)`, run.id, "profile-1", "scenario-1", run.state); err != nil {
+			t.Fatalf("INSERT verification_runs error = %v", err)
+		}
+	}
+	if _, err := database.ExecContext(context.Background(), `INSERT INTO current_verification_workspaces (profile_id, scenario_id) VALUES (?, ?)`, "profile-1", "scenario-1"); err != nil {
+		t.Fatalf("INSERT current_verification_workspaces error = %v", err)
+	}
+	if _, err := database.ExecContext(context.Background(), "PRAGMA user_version = 4"); err != nil {
+		t.Fatalf("PRAGMA user_version error = %v", err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatalf("database.Close() error = %v", err)
+	}
+
+	repository := NewSQLiteVerificationScenarioRepository(filepath.Dir(databasePath))
+	if err := repository.Initialize(context.Background()); err != nil {
+		t.Fatalf("Initialize() error = %v", err)
+	}
+
+	database, err = sql.Open("sqlite", databasePath)
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	defer database.Close()
+
+	var workspaceState string
+	if err := database.QueryRowContext(context.Background(), `SELECT state FROM verification_workspaces WHERE profile_id = ? AND scenario_id = ?`, "profile-1", "scenario-1").Scan(&workspaceState); err != nil {
+		t.Fatalf("verification workspace state query error = %v", err)
+	}
+	if workspaceState != "inactive" {
+		t.Errorf("workspace state = %q, want %q", workspaceState, "inactive")
+	}
+
+	var activeRunCount int
+	if err := database.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM verification_runs WHERE state IN ('prepared', 'running', 'canceling')`).Scan(&activeRunCount); err != nil {
+		t.Fatalf("active verification run count query error = %v", err)
+	}
+	if activeRunCount != 0 {
+		t.Errorf("active verification run count = %d, want 0", activeRunCount)
+	}
+
+	var currentWorkspaceCount int
+	if err := database.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM current_verification_workspaces`).Scan(&currentWorkspaceCount); err != nil {
+		t.Fatalf("current verification workspace count query error = %v", err)
+	}
+	if currentWorkspaceCount != 0 {
+		t.Errorf("current verification workspace count = %d, want 0", currentWorkspaceCount)
+	}
+
+	var indexFound bool
+	if err := database.QueryRowContext(context.Background(), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_verification_runs_active_per_scenario')`).Scan(&indexFound); err != nil {
+		t.Fatalf("active verification run index query error = %v", err)
+	}
+	if !indexFound {
+		t.Error("active verification run index = absent, want present")
+	}
+
+	var version int
+	if err := database.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatalf("PRAGMA user_version query error = %v", err)
+	}
+	if version != 5 {
+		t.Errorf("user_version = %d, want 5", version)
 	}
 }
 
@@ -1673,6 +1864,144 @@ func TestSQLiteVerificationScenarioRepositoryListVerificationScenariosDoesNotMig
 	}
 }
 
+// 現在の検証ワークスペース永続化検証
+func TestSQLiteVerificationScenarioRepositoryCurrentVerificationWorkspace(t *testing.T) {
+	repository := newInitializedVerificationScenarioRepository(t)
+	ctx := context.Background()
+	if err := repository.SaveCurrentVerificationWorkspace(ctx, "profile-1", "scenario-1"); err != nil {
+		t.Fatalf("SaveCurrentVerificationWorkspace() error = %v", err)
+	}
+
+	gotScenarioID, gotFound, err := repository.GetCurrentVerificationWorkspace(ctx, "profile-1")
+	if err != nil {
+		t.Fatalf("GetCurrentVerificationWorkspace() error = %v", err)
+	}
+	if !gotFound {
+		t.Fatal("GetCurrentVerificationWorkspace() found = false, want true")
+	}
+	if gotScenarioID != "scenario-1" {
+		t.Errorf("GetCurrentVerificationWorkspace() scenarioID = %q, want %q", gotScenarioID, "scenario-1")
+	}
+
+	if err := repository.SaveCurrentVerificationWorkspace(ctx, "profile-1", "scenario-2"); err != nil {
+		t.Fatalf("SaveCurrentVerificationWorkspace() update error = %v", err)
+	}
+	gotScenarioID, gotFound, err = repository.GetCurrentVerificationWorkspace(ctx, "profile-1")
+	if err != nil {
+		t.Fatalf("GetCurrentVerificationWorkspace() after update error = %v", err)
+	}
+	if !gotFound || gotScenarioID != "scenario-2" {
+		t.Errorf("GetCurrentVerificationWorkspace() after update = (%q, %v), want (%q, %v)", gotScenarioID, gotFound, "scenario-2", true)
+	}
+
+	if err := repository.DeleteCurrentVerificationWorkspace(ctx, "profile-1", "scenario-1"); err != nil {
+		t.Fatalf("DeleteCurrentVerificationWorkspace() other scenario error = %v", err)
+	}
+	if err := repository.DeleteCurrentVerificationWorkspace(ctx, "profile-1", "scenario-2"); err != nil {
+		t.Fatalf("DeleteCurrentVerificationWorkspace() error = %v", err)
+	}
+	_, gotFound, err = repository.GetCurrentVerificationWorkspace(ctx, "profile-1")
+	if err != nil {
+		t.Fatalf("GetCurrentVerificationWorkspace() after delete error = %v", err)
+	}
+	if gotFound {
+		t.Error("GetCurrentVerificationWorkspace() found = true after delete, want false")
+	}
+}
+
+// 起動時ワークスペース通常化検証
+func TestSQLiteVerificationScenarioRepositoryInitializeResetsCurrentVerificationWorkspace(t *testing.T) {
+	repository := newInitializedVerificationScenarioRepository(t)
+	ctx := context.Background()
+	if err := repository.SaveVerificationWorkspace(ctx, "profile-1", "scenario-1", "verification_orders", "test"); err != nil {
+		t.Fatalf("SaveVerificationWorkspace() error = %v", err)
+	}
+	if err := repository.SaveCurrentVerificationWorkspace(ctx, "profile-1", "scenario-1"); err != nil {
+		t.Fatalf("SaveCurrentVerificationWorkspace() error = %v", err)
+	}
+	if err := repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-1"); err != nil {
+		t.Fatalf("CreateVerificationRun() error = %v", err)
+	}
+	if _, err := repository.UpdateVerificationRunState(ctx, "profile-1", "run-1", "running"); err != nil {
+		t.Fatalf("UpdateVerificationRunState() error = %v", err)
+	}
+	if err := repository.Initialize(ctx); err != nil {
+		t.Fatalf("Initialize() error = %v", err)
+	}
+
+	_, found, err := repository.GetCurrentVerificationWorkspace(ctx, "profile-1")
+	if err != nil {
+		t.Fatalf("GetCurrentVerificationWorkspace() error = %v", err)
+	}
+	if found {
+		t.Error("GetCurrentVerificationWorkspace() found = true, want false")
+	}
+	workspaceState, _, workspaceFound, err := repository.GetVerificationWorkspace(ctx, "profile-1", "scenario-1")
+	if err != nil {
+		t.Fatalf("GetVerificationWorkspace() error = %v", err)
+	}
+	if !workspaceFound {
+		t.Fatal("GetVerificationWorkspace() found = false, want true")
+	}
+	if workspaceState != "inactive" {
+		t.Errorf("GetVerificationWorkspace() state = %q, want %q", workspaceState, "inactive")
+	}
+	_, runState, runFound, err := repository.GetVerificationRun(ctx, "profile-1", "run-1")
+	if err != nil {
+		t.Fatalf("GetVerificationRun() error = %v", err)
+	}
+	if !runFound {
+		t.Fatal("GetVerificationRun() found = false, want true")
+	}
+	if runState != "canceled" {
+		t.Errorf("GetVerificationRun() state = %q, want %q", runState, "canceled")
+	}
+}
+
+// 実行中の検証run取得検証
+func TestSQLiteVerificationScenarioRepositoryGetActiveVerificationRun(t *testing.T) {
+	repository := newInitializedVerificationScenarioRepository(t)
+	ctx := context.Background()
+	if err := repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-prepared"); err != nil {
+		t.Fatalf("CreateVerificationRun() error = %v", err)
+	}
+	runID, state, found, err := repository.GetActiveVerificationRun(ctx, "profile-1", "scenario-1")
+	if err != nil {
+		t.Fatalf("GetActiveVerificationRun() error = %v", err)
+	}
+	if !found {
+		t.Fatal("GetActiveVerificationRun() found = false, want true")
+	}
+	if runID != "run-prepared" {
+		t.Errorf("GetActiveVerificationRun() runID = %q, want %q", runID, "run-prepared")
+	}
+	if state != "prepared" {
+		t.Errorf("GetActiveVerificationRun() state = %q, want %q", state, "prepared")
+	}
+	if _, err := repository.UpdateVerificationRunState(ctx, "profile-1", "run-prepared", "canceled"); err != nil {
+		t.Fatalf("UpdateVerificationRunState() completion error = %v", err)
+	}
+	if err := repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-running"); err != nil {
+		t.Fatalf("CreateVerificationRun() second error = %v", err)
+	}
+	if _, err := repository.UpdateVerificationRunState(ctx, "profile-1", "run-running", "running"); err != nil {
+		t.Fatalf("UpdateVerificationRunState() error = %v", err)
+	}
+	if err := repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-duplicate"); err == nil {
+		t.Fatal("CreateVerificationRun() duplicate error = nil, want non-nil")
+	}
+	if _, err := repository.UpdateVerificationRunState(ctx, "profile-1", "run-running", "succeeded"); err != nil {
+		t.Fatalf("UpdateVerificationRunState() second completion error = %v", err)
+	}
+	_, _, found, err = repository.GetActiveVerificationRun(ctx, "profile-1", "scenario-1")
+	if err != nil {
+		t.Fatalf("GetActiveVerificationRun() after completion error = %v", err)
+	}
+	if found {
+		t.Error("GetActiveVerificationRun() found = true after completion, want false")
+	}
+}
+
 // シナリオDBマイグレーション分岐検証
 func TestMigrateVerificationScenarioDatabase(t *testing.T) {
 	tests := []struct {
@@ -1681,15 +2010,39 @@ func TestMigrateVerificationScenarioDatabase(t *testing.T) {
 		want   string
 	}{
 		{
-			name: "既存バージョン3を維持する",
+			name: "既存バージョン5を維持する",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioVersionRows(5),
+			},
+		},
+		{
+			name: "バージョン0を最新化する",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioVersionRows(0),
+			},
+		},
+		{
+			name: "バージョン2を最新化する",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioVersionRows(2),
+			},
+		},
+		{
+			name: "バージョン3を最新化する",
 			script: verificationScenarioDatabaseScript{
 				query: verificationScenarioVersionRows(3),
 			},
 		},
 		{
-			name: "未対応バージョンを拒否する",
+			name: "バージョン4を最新化する",
 			script: verificationScenarioDatabaseScript{
 				query: verificationScenarioVersionRows(4),
+			},
+		},
+		{
+			name: "未対応バージョンを拒否する",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioVersionRows(6),
 			},
 			want: "unsupported verification scenario schema version",
 		},
@@ -1714,8 +2067,84 @@ func TestMigrateVerificationScenarioDatabase(t *testing.T) {
 			want:   "create verification scenario index",
 		},
 		{
+			name:   "ワークスペーステーブル作成失敗",
+			script: verificationScenarioMigrationExecError("CREATE TABLE verification_workspaces", "workspace table failed"),
+			want:   "create verification workspaces table",
+		},
+		{
+			name: "実行テーブル作成失敗",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioVersionRows(1),
+				exec: func(query string) (driver.Result, error) {
+					if containsErrorTextValue(query, "CREATE TABLE verification_runs") {
+						return nil, errors.New("run table failed")
+					}
+
+					return driver.RowsAffected(1), nil
+				},
+			},
+			want: "create verification runs table",
+		},
+		{
+			name: "ワークスペース名追加失敗",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioVersionRows(2),
+				exec: func(query string) (driver.Result, error) {
+					if containsErrorTextValue(query, "ALTER TABLE verification_workspaces") {
+						return nil, errors.New("alter failed")
+					}
+
+					return driver.RowsAffected(1), nil
+				},
+			},
+			want: "add verification workspace name",
+		},
+		{
+			name: "現在ワークスペーステーブル作成失敗",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioVersionRows(3),
+				exec: func(query string) (driver.Result, error) {
+					if containsErrorTextValue(query, "CREATE TABLE current_verification_workspaces") {
+						return nil, errors.New("current workspace table failed")
+					}
+
+					return driver.RowsAffected(1), nil
+				},
+			},
+			want: "create current verification workspaces table",
+		},
+		{
+			name: "実行中runインデックス作成失敗",
+			script: verificationScenarioDatabaseScript{
+				query: verificationScenarioVersionRows(4),
+				exec: func(query string) (driver.Result, error) {
+					if containsErrorTextValue(query, "CREATE UNIQUE INDEX idx_verification_runs_active_per_scenario") {
+						return nil, errors.New("active run index failed")
+					}
+
+					return driver.RowsAffected(1), nil
+				},
+			},
+			want: "create active verification run index",
+		},
+		{
+			name:   "ワークスペース通常化失敗",
+			script: verificationScenarioMigrationExecError("UPDATE verification_workspaces", "normalize failed"),
+			want:   "normalize verification workspace state",
+		},
+		{
+			name:   "中断run取消失敗",
+			script: verificationScenarioMigrationExecError("UPDATE verification_runs", "cancel failed"),
+			want:   "cancel interrupted verification runs",
+		},
+		{
+			name:   "現在ワークスペース削除失敗",
+			script: verificationScenarioMigrationExecError("DELETE FROM current_verification_workspaces", "reset failed"),
+			want:   "reset current verification workspaces",
+		},
+		{
 			name:   "バージョン保存失敗",
-			script: verificationScenarioMigrationExecError("PRAGMA user_version = 3", "version write failed"),
+			script: verificationScenarioMigrationExecError("PRAGMA user_version = 5", "version write failed"),
 			want:   "write verification scenario schema version",
 		},
 		{
