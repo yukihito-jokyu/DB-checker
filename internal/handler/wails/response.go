@@ -51,6 +51,44 @@ type VerificationRunSummaryResponse struct {
 	State string `json:"state"`
 }
 
+type VerificationRunResponse struct {
+	RunID         string                               `json:"runId"`
+	ScenarioID    string                               `json:"scenarioId"`
+	State         string                               `json:"state"`
+	PhaseCounts   []VerificationRunPhaseCountResponse  `json:"phaseCounts"`
+	Measurements  []VerificationRunMeasurementResponse `json:"measurements"`
+	Observations  []VerificationRunObservationResponse `json:"observations"`
+	PlanSummaries []VerificationRunPlanSummaryResponse `json:"planSummaries"`
+}
+
+type VerificationRunPhaseCountResponse struct {
+	Phase     string `json:"phase"`
+	Completed int    `json:"completed"`
+	Total     int    `json:"total"`
+	Succeeded int    `json:"succeeded"`
+	Failed    int    `json:"failed"`
+}
+
+type VerificationRunMeasurementResponse struct {
+	Name                string `json:"name"`
+	ElapsedMilliseconds int64  `json:"elapsedMilliseconds"`
+	RowCount            int    `json:"rowCount"`
+	Failed              bool   `json:"failed"`
+}
+
+type VerificationRunObservationResponse struct {
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+}
+
+type VerificationRunPlanSummaryResponse struct {
+	Operation     string `json:"operation"`
+	NodeType      string `json:"nodeType"`
+	EstimatedRows *int   `json:"estimatedRows"`
+	ActualRows    *int   `json:"actualRows"`
+	UsesIndex     bool   `json:"usesIndex"`
+}
+
 type VerificationScenarioResponse struct {
 	ID            string         `json:"id"`
 	Name          string         `json:"name"`
