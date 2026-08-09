@@ -52,6 +52,8 @@ export function SaveConnectionProfile(arg1:wails.SaveConnectionProfileRequest):P
 
 export function SaveFlowState(arg1:wails.SaveFlowStateRequest):Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_FlowStateResponse_>;
 
+export function StartVerificationRun(arg1:string):Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_StartVerificationRunResponse_>;
+
 export function UpdateTableCell(arg1:wails.UpdateTableCellRequest):Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_AffectedRowsResponse_>;
 
 export function UpdateVerificationRunState(arg1:wails.UpdateVerificationRunStateRequest):Promise<wails.Response_struct____>;
