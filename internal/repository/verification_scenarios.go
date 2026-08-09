@@ -778,7 +778,7 @@ func isActiveVerificationRunConstraintError(err error) bool {
 }
 
 // 検証実行状態取得
-func (r *SQLiteVerificationScenarioRepository) GetVerificationRun(ctx context.Context, profileID, runID string) (string, string, bool, error) {
+func (r *SQLiteVerificationScenarioRepository) GetVerificationRunState(ctx context.Context, profileID, runID string) (string, string, bool, error) {
 	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
 	if err != nil {
 		return "", "", false, fmt.Errorf("open verification scenario database: %w", err)
@@ -795,6 +795,162 @@ func (r *SQLiteVerificationScenarioRepository) GetVerificationRun(ctx context.Co
 	}
 
 	return scenarioID, state, true, nil
+}
+
+// 検証実行詳細取得
+func (r *SQLiteVerificationScenarioRepository) GetVerificationRun(ctx context.Context, profileID, runID string) (domain.VerificationRun, bool, error) {
+	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
+	if err != nil {
+		return domain.VerificationRun{}, false, fmt.Errorf("open verification scenario database: %w", err)
+	}
+	defer database.Close()
+
+	run := domain.VerificationRun{PhaseCounts: []domain.VerificationRunPhaseCount{}, Measurements: []domain.VerificationRunMeasurement{}, Observations: []domain.VerificationRunObservation{}, PlanSummaries: []domain.VerificationRunPlanSummary{}}
+	err = database.QueryRowContext(ctx, `SELECT id, scenario_id, state FROM verification_runs WHERE profile_id = ? AND id = ?`, profileID, runID).Scan(&run.RunID, &run.ScenarioID, &run.State)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.VerificationRun{}, false, nil
+	}
+	if err != nil {
+		return domain.VerificationRun{}, false, fmt.Errorf("query verification run detail: %w", err)
+	}
+	if err := loadVerificationRunDetails(ctx, database, &run); err != nil {
+		return domain.VerificationRun{}, false, err
+	}
+
+	return run, true, nil
+}
+
+// 検証実行結果保存
+func (r *SQLiteVerificationScenarioRepository) SaveVerificationRunResult(ctx context.Context, profileID string, run domain.VerificationRun) (bool, error) {
+	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
+	if err != nil {
+		return false, fmt.Errorf("open verification scenario database: %w", err)
+	}
+	defer database.Close()
+
+	transaction, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin verification run result save: %w", err)
+	}
+	defer func() { _ = transaction.Rollback() }()
+
+	var found bool
+	if err := transaction.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM verification_runs WHERE profile_id = ? AND scenario_id = ? AND id = ?)`, profileID, run.ScenarioID, run.RunID).Scan(&found); err != nil {
+		return false, fmt.Errorf("check verification run result ownership: %w", err)
+	}
+	if !found {
+		return false, nil
+	}
+	for _, statement := range []string{
+		`DELETE FROM verification_run_phase_counts WHERE run_id = ?`,
+		`DELETE FROM verification_run_measurements WHERE run_id = ?`,
+		`DELETE FROM verification_run_observations WHERE run_id = ?`,
+		`DELETE FROM verification_run_plan_summaries WHERE run_id = ?`,
+	} {
+		if _, err := transaction.ExecContext(ctx, statement, run.RunID); err != nil {
+			return false, fmt.Errorf("clear verification run result: %w", err)
+		}
+	}
+	for _, value := range run.PhaseCounts {
+		if _, err := transaction.ExecContext(ctx, `INSERT INTO verification_run_phase_counts (run_id, phase, completed, total, succeeded, failed) VALUES (?, ?, ?, ?, ?, ?)`, run.RunID, value.Phase, value.Completed, value.Total, value.Succeeded, value.Failed); err != nil {
+			return false, fmt.Errorf("save verification run phase count: %w", err)
+		}
+	}
+	for _, value := range run.Measurements {
+		if _, err := transaction.ExecContext(ctx, `INSERT INTO verification_run_measurements (run_id, name, elapsed_milliseconds, row_count, failed) VALUES (?, ?, ?, ?, ?)`, run.RunID, value.Name, value.ElapsedMilliseconds, value.RowCount, value.Failed); err != nil {
+			return false, fmt.Errorf("save verification run measurement: %w", err)
+		}
+	}
+	for _, value := range run.Observations {
+		if _, err := transaction.ExecContext(ctx, `INSERT INTO verification_run_observations (run_id, kind, message) VALUES (?, ?, ?)`, run.RunID, value.Kind, value.Message); err != nil {
+			return false, fmt.Errorf("save verification run observation: %w", err)
+		}
+	}
+	for _, value := range run.PlanSummaries {
+		if _, err := transaction.ExecContext(ctx, `INSERT INTO verification_run_plan_summaries (run_id, operation, node_type, estimated_rows, actual_rows, uses_index) VALUES (?, ?, ?, ?, ?, ?)`, run.RunID, value.Operation, value.NodeType, value.EstimatedRows, value.ActualRows, value.UsesIndex); err != nil {
+			return false, fmt.Errorf("save verification run plan summary: %w", err)
+		}
+	}
+	if err := transaction.Commit(); err != nil {
+		return false, fmt.Errorf("commit verification run result save: %w", err)
+	}
+
+	return true, nil
+}
+
+// 検証実行詳細読込
+func loadVerificationRunDetails(ctx context.Context, database *sql.DB, run *domain.VerificationRun) error {
+	phaseRows, err := database.QueryContext(ctx, `SELECT phase, completed, total, succeeded, failed FROM verification_run_phase_counts WHERE run_id = ? ORDER BY rowid`, run.RunID)
+	if err != nil {
+		return fmt.Errorf("query verification run phase counts: %w", err)
+	}
+	defer phaseRows.Close()
+	for phaseRows.Next() {
+		var value domain.VerificationRunPhaseCount
+		if err := phaseRows.Scan(&value.Phase, &value.Completed, &value.Total, &value.Succeeded, &value.Failed); err != nil {
+			return fmt.Errorf("scan verification run phase count: %w", err)
+		}
+		run.PhaseCounts = append(run.PhaseCounts, value)
+	}
+	if err := phaseRows.Err(); err != nil {
+		return fmt.Errorf("iterate verification run phase counts: %w", err)
+	}
+	measurementRows, err := database.QueryContext(ctx, `SELECT name, elapsed_milliseconds, row_count, failed FROM verification_run_measurements WHERE run_id = ? ORDER BY rowid`, run.RunID)
+	if err != nil {
+		return fmt.Errorf("query verification run measurements: %w", err)
+	}
+	defer measurementRows.Close()
+	for measurementRows.Next() {
+		var value domain.VerificationRunMeasurement
+		if err := measurementRows.Scan(&value.Name, &value.ElapsedMilliseconds, &value.RowCount, &value.Failed); err != nil {
+			return fmt.Errorf("scan verification run measurement: %w", err)
+		}
+		run.Measurements = append(run.Measurements, value)
+	}
+	if err := measurementRows.Err(); err != nil {
+		return fmt.Errorf("iterate verification run measurements: %w", err)
+	}
+	observationRows, err := database.QueryContext(ctx, `SELECT kind, message FROM verification_run_observations WHERE run_id = ? ORDER BY rowid`, run.RunID)
+	if err != nil {
+		return fmt.Errorf("query verification run observations: %w", err)
+	}
+	defer observationRows.Close()
+	for observationRows.Next() {
+		var value domain.VerificationRunObservation
+		if err := observationRows.Scan(&value.Kind, &value.Message); err != nil {
+			return fmt.Errorf("scan verification run observation: %w", err)
+		}
+		run.Observations = append(run.Observations, value)
+	}
+	if err := observationRows.Err(); err != nil {
+		return fmt.Errorf("iterate verification run observations: %w", err)
+	}
+	planRows, err := database.QueryContext(ctx, `SELECT operation, node_type, estimated_rows, actual_rows, uses_index FROM verification_run_plan_summaries WHERE run_id = ? ORDER BY rowid`, run.RunID)
+	if err != nil {
+		return fmt.Errorf("query verification run plan summaries: %w", err)
+	}
+	defer planRows.Close()
+	for planRows.Next() {
+		var value domain.VerificationRunPlanSummary
+		var estimatedRows, actualRows sql.NullInt64
+		if err := planRows.Scan(&value.Operation, &value.NodeType, &estimatedRows, &actualRows, &value.UsesIndex); err != nil {
+			return fmt.Errorf("scan verification run plan summary: %w", err)
+		}
+		if estimatedRows.Valid {
+			rowCount := int(estimatedRows.Int64)
+			value.EstimatedRows = &rowCount
+		}
+		if actualRows.Valid {
+			rowCount := int(actualRows.Int64)
+			value.ActualRows = &rowCount
+		}
+		run.PlanSummaries = append(run.PlanSummaries, value)
+	}
+	if err := planRows.Err(); err != nil {
+		return fmt.Errorf("iterate verification run plan summaries: %w", err)
+	}
+
+	return nil
 }
 
 // 実行中の検証実行状態取得
@@ -895,7 +1051,7 @@ func migrateVerificationScenarioDatabase(ctx context.Context, database *sql.DB) 
 	if err := database.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read verification scenario schema version: %w", err)
 	}
-	if version > 5 {
+	if version > 6 {
 		return fmt.Errorf("unsupported verification scenario schema version")
 	}
 	transaction, err := database.BeginTx(ctx, nil)
@@ -969,7 +1125,19 @@ func migrateVerificationScenarioDatabase(ctx context.Context, database *sql.DB) 
 			return fmt.Errorf("create active verification run index: %w", err)
 		}
 	}
-	if _, err := transaction.ExecContext(ctx, "PRAGMA user_version = 5"); err != nil {
+	if version < 6 {
+		for _, statement := range []string{
+			`CREATE TABLE verification_run_phase_counts (run_id TEXT NOT NULL, phase TEXT NOT NULL, completed INTEGER NOT NULL, total INTEGER NOT NULL, succeeded INTEGER NOT NULL, failed INTEGER NOT NULL)`,
+			`CREATE TABLE verification_run_measurements (run_id TEXT NOT NULL, name TEXT NOT NULL, elapsed_milliseconds INTEGER NOT NULL, row_count INTEGER NOT NULL, failed INTEGER NOT NULL)`,
+			`CREATE TABLE verification_run_observations (run_id TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL)`,
+			`CREATE TABLE verification_run_plan_summaries (run_id TEXT NOT NULL, operation TEXT NOT NULL, node_type TEXT NOT NULL, estimated_rows INTEGER, actual_rows INTEGER, uses_index INTEGER NOT NULL)`,
+		} {
+			if _, err := transaction.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("create verification run result table: %w", err)
+			}
+		}
+	}
+	if _, err := transaction.ExecContext(ctx, "PRAGMA user_version = 6"); err != nil {
 		return fmt.Errorf("write verification scenario schema version: %w", err)
 	}
 	if err := transaction.Commit(); err != nil {

@@ -28,6 +28,49 @@ type VerificationRunSummary struct {
 	State string
 }
 
+// 検証実行結果
+type VerificationRun struct {
+	RunID         string
+	ScenarioID    string
+	State         string
+	PhaseCounts   []VerificationRunPhaseCount
+	Measurements  []VerificationRunMeasurement
+	Observations  []VerificationRunObservation
+	PlanSummaries []VerificationRunPlanSummary
+}
+
+// 検証実行段階別件数
+type VerificationRunPhaseCount struct {
+	Phase     string
+	Completed int
+	Total     int
+	Succeeded int
+	Failed    int
+}
+
+// 検証実行計測値
+type VerificationRunMeasurement struct {
+	Name                string
+	ElapsedMilliseconds int64
+	RowCount            int
+	Failed              bool
+}
+
+// 検証実行観測
+type VerificationRunObservation struct {
+	Kind    string
+	Message string
+}
+
+// 検証実行計画要約
+type VerificationRunPlanSummary struct {
+	Operation     string
+	NodeType      string
+	EstimatedRows *int
+	ActualRows    *int
+	UsesIndex     bool
+}
+
 type VerificationScenario struct {
 	ID            string
 	Name          string
