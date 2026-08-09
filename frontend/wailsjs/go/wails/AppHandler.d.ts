@@ -4,6 +4,8 @@ import {wails} from '../models';
 
 export function ActivateConnectionProfile(arg1:string):Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ConnectionProfilesResponse_>;
 
+export function CancelVerificationRun(arg1:string):Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_CancelVerificationRunResponse_>;
+
 export function CheckProfiles():Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ProfileCheckResponse_>;
 
 export function CreateVerificationScenario(arg1:wails.CreateVerificationScenarioRequest):Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationScenarioResponse_>;
