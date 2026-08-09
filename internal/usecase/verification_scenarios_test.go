@@ -106,6 +106,8 @@ type verificationScenarioRepositoryStub struct {
 	runDetail              domain.VerificationRun
 	runDetailFound         bool
 	runDetailErr           error
+	runDetails             map[string]verificationRunDetail
+	runProfileIDs          []string
 	savedRun               domain.VerificationRun
 	saveRunFound           bool
 	saveRunErr             error
@@ -122,6 +124,12 @@ type verificationScenarioRepositoryStub struct {
 type verificationWorkspaceState struct {
 	state string
 	name  string
+	found bool
+	err   error
+}
+
+type verificationRunDetail struct {
+	run   domain.VerificationRun
 	found bool
 	err   error
 }
@@ -270,8 +278,14 @@ func (s *verificationScenarioRepositoryStub) GetVerificationRunState(context.Con
 }
 
 // 検証実行詳細取得再現
-func (s *verificationScenarioRepositoryStub) GetVerificationRun(_ context.Context, profileID, _ string) (domain.VerificationRun, bool, error) {
+func (s *verificationScenarioRepositoryStub) GetVerificationRun(_ context.Context, profileID, runID string) (domain.VerificationRun, bool, error) {
 	s.profileID = profileID
+	s.runProfileIDs = append(s.runProfileIDs, profileID)
+	if s.runDetails != nil {
+		detail := s.runDetails[runID]
+
+		return detail.run, detail.found, detail.err
+	}
 
 	return s.runDetail, s.runDetailFound, s.runDetailErr
 }
@@ -3883,6 +3897,211 @@ func TestVerificationScenarioUseCaseGetVerificationRun(t *testing.T) {
 			}
 			if repository.profileID != profile.ID {
 				t.Errorf("GetVerificationRun() profile ID = %q, want %q", repository.profileID, profile.ID)
+			}
+		})
+	}
+}
+
+// 検証実行比較取得検証
+func TestVerificationScenarioUseCaseCompareVerificationRuns(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	base := domain.VerificationRun{
+		RunID:      "run-base",
+		ScenarioID: "scenario-1",
+	}
+	comparison := domain.VerificationRun{
+		RunID:      "run-comparison",
+		ScenarioID: "scenario-1",
+	}
+	tests := []struct {
+		name            string
+		baseRunID       string
+		comparisonRunID string
+		activeID        *string
+		profilesErr     error
+		withoutResult   bool
+		runDetails      map[string]verificationRunDetail
+		wantCode        apperr.Code
+		wantComparison  domain.VerificationRunComparison
+	}{
+		{
+			name:            "同一シナリオの比較を返す",
+			baseRunID:       base.RunID,
+			comparisonRunID: comparison.RunID,
+			activeID:        stringPointer(profile.ID),
+			runDetails: map[string]verificationRunDetail{
+				base.RunID: {
+					run:   base,
+					found: true,
+				},
+				comparison.RunID: {
+					run:   comparison,
+					found: true,
+				},
+			},
+			wantComparison: domain.VerificationRunComparison{
+				Base: domain.VerificationRunComparisonValue{
+					RunID:        base.RunID,
+					Observations: []domain.VerificationRunObservation{},
+				},
+				Comparison: domain.VerificationRunComparisonValue{
+					RunID:        comparison.RunID,
+					Observations: []domain.VerificationRunObservation{},
+				},
+				Difference: domain.VerificationRunComparisonDifference{},
+			},
+		},
+		{
+			name:            "空の基準run IDを拒否する",
+			comparisonRunID: comparison.RunID,
+			wantCode:        apperr.CodeValidationFailed,
+		},
+		{
+			name:      "空の比較run IDを拒否する",
+			baseRunID: base.RunID,
+			wantCode:  apperr.CodeValidationFailed,
+		},
+		{
+			name:            "同じrun IDを拒否する",
+			baseRunID:       base.RunID,
+			comparisonRunID: base.RunID,
+			wantCode:        apperr.CodeValidationFailed,
+		},
+		{
+			name:            "アクティブプロファイルなしを拒否する",
+			baseRunID:       base.RunID,
+			comparisonRunID: comparison.RunID,
+			wantCode:        apperr.CodeProfileNotFound,
+		},
+		{
+			name:            "プロファイル読込障害を返す",
+			baseRunID:       base.RunID,
+			comparisonRunID: comparison.RunID,
+			profilesErr:     errors.New("load profiles failed"),
+		},
+		{
+			name:            "結果取得未対応を安全に変換する",
+			baseRunID:       base.RunID,
+			comparisonRunID: comparison.RunID,
+			activeID:        stringPointer(profile.ID),
+			withoutResult:   true,
+			wantCode:        apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name:            "未発見のrunを安全に変換する",
+			baseRunID:       base.RunID,
+			comparisonRunID: comparison.RunID,
+			activeID:        stringPointer(profile.ID),
+			wantCode:        apperr.CodeScenarioNotFound,
+		},
+		{
+			name:            "基準runの取得障害を安全に変換する",
+			baseRunID:       base.RunID,
+			comparisonRunID: comparison.RunID,
+			activeID:        stringPointer(profile.ID),
+			runDetails: map[string]verificationRunDetail{
+				base.RunID: {
+					err: errors.New("dsn=file:/private/secret password=secret"),
+				},
+			},
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name:            "比較runの取得障害を安全に変換する",
+			baseRunID:       base.RunID,
+			comparisonRunID: comparison.RunID,
+			activeID:        stringPointer(profile.ID),
+			runDetails: map[string]verificationRunDetail{
+				base.RunID: {
+					run:   base,
+					found: true,
+				},
+				comparison.RunID: {
+					err: errors.New("dsn=file:/private/secret password=secret"),
+				},
+			},
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name:            "比較runの未発見を安全に変換する",
+			baseRunID:       base.RunID,
+			comparisonRunID: comparison.RunID,
+			activeID:        stringPointer(profile.ID),
+			runDetails: map[string]verificationRunDetail{
+				base.RunID: {
+					run:   base,
+					found: true,
+				},
+			},
+			wantCode: apperr.CodeScenarioNotFound,
+		},
+		{
+			name:            "別シナリオを拒否する",
+			baseRunID:       base.RunID,
+			comparisonRunID: comparison.RunID,
+			activeID:        stringPointer(profile.ID),
+			runDetails: map[string]verificationRunDetail{
+				base.RunID: {
+					run:   base,
+					found: true,
+				},
+				comparison.RunID: {
+					run: domain.VerificationRun{
+						RunID:      comparison.RunID,
+						ScenarioID: "scenario-2",
+					},
+					found: true,
+				},
+			},
+			wantCode: apperr.CodeValidationFailed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := &verificationScenarioRepositoryStub{runDetails: tt.runDetails}
+			profiles := verificationScenarioProfilesStub{
+				profiles: []domain.Profile{profile},
+				activeID: tt.activeID,
+				err:      tt.profilesErr,
+			}
+			var useCase *VerificationScenarioUseCase
+			if tt.withoutResult {
+				useCase = NewVerificationScenarioUseCase(profiles, verificationScenarioRepositoryWithoutWorkspaceState{})
+			} else {
+				useCase = NewVerificationScenarioUseCase(profiles, repository)
+			}
+
+			got, gotErr := useCase.CompareVerificationRuns(context.Background(), tt.baseRunID, tt.comparisonRunID)
+			if tt.wantCode != "" {
+				if !apperr.IsCode(gotErr, tt.wantCode) {
+					t.Errorf("CompareVerificationRuns() error code = %v, want %v", apperr.As(gotErr), tt.wantCode)
+				}
+
+				return
+			}
+			if tt.profilesErr != nil {
+				if !errors.Is(gotErr, tt.profilesErr) {
+					t.Errorf("CompareVerificationRuns() error = %v, want wrapped %v", gotErr, tt.profilesErr)
+				}
+
+				return
+			}
+			if gotErr != nil {
+				t.Fatalf("CompareVerificationRuns() error = %v", gotErr)
+			}
+			if !reflect.DeepEqual(got, tt.wantComparison) {
+				t.Errorf("CompareVerificationRuns() = %#v, want %#v", got, tt.wantComparison)
+			}
+			wantProfileIDs := []string{
+				profile.ID,
+				profile.ID,
+			}
+			if !reflect.DeepEqual(repository.runProfileIDs, wantProfileIDs) {
+				t.Errorf("GetVerificationRun() profile IDs = %#v, want %#v", repository.runProfileIDs, wantProfileIDs)
 			}
 		})
 	}

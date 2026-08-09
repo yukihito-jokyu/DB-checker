@@ -13,6 +13,7 @@ import (
 
 var (
 	ErrInvalidVerificationScenarioDraft = errors.New("invalid verification scenario draft")
+	ErrInvalidVerificationRunComparison = errors.New("invalid verification run comparison")
 	ErrPrimaryKeyRequired               = errors.New("primary key generator required")
 )
 
@@ -62,6 +63,29 @@ type VerificationRunObservation struct {
 	Message string
 }
 
+// 検証実行比較結果
+type VerificationRunComparison struct {
+	Base       VerificationRunComparisonValue
+	Comparison VerificationRunComparisonValue
+	Difference VerificationRunComparisonDifference
+}
+
+// 検証実行比較値
+type VerificationRunComparisonValue struct {
+	RunID               string
+	InsertedRows        int
+	ElapsedMilliseconds int64
+	Throughput          *float64
+	Observations        []VerificationRunObservation
+}
+
+// 検証実行比較差分
+type VerificationRunComparisonDifference struct {
+	InsertedRows        int
+	ElapsedMilliseconds int64
+	Throughput          *float64
+}
+
 // 検証実行計画要約
 type VerificationRunPlanSummary struct {
 	Operation     string
@@ -107,6 +131,54 @@ type VerificationRunPreview struct {
 	InsertOrder []VerificationRunPreviewTable
 	DeleteOrder []VerificationRunPreviewTable
 	Warnings    []string
+}
+
+// 検証実行比較算出
+func CompareVerificationRuns(base, comparison VerificationRun) (VerificationRunComparison, error) {
+	if base.RunID == "" || comparison.RunID == "" || base.RunID == comparison.RunID || base.ScenarioID == "" || comparison.ScenarioID == "" || base.ScenarioID != comparison.ScenarioID {
+		return VerificationRunComparison{}, ErrInvalidVerificationRunComparison
+	}
+
+	baseValue := verificationRunComparisonValue(base)
+	comparisonValue := verificationRunComparisonValue(comparison)
+	difference := VerificationRunComparisonDifference{
+		InsertedRows:        comparisonValue.InsertedRows - baseValue.InsertedRows,
+		ElapsedMilliseconds: comparisonValue.ElapsedMilliseconds - baseValue.ElapsedMilliseconds,
+	}
+	if baseValue.Throughput != nil && comparisonValue.Throughput != nil {
+		throughput := *comparisonValue.Throughput - *baseValue.Throughput
+		difference.Throughput = &throughput
+	}
+
+	return VerificationRunComparison{
+		Base:       baseValue,
+		Comparison: comparisonValue,
+		Difference: difference,
+	}, nil
+}
+
+// 検証実行比較値算出
+func verificationRunComparisonValue(run VerificationRun) VerificationRunComparisonValue {
+	value := VerificationRunComparisonValue{
+		RunID:        run.RunID,
+		Observations: append([]VerificationRunObservation{}, run.Observations...),
+	}
+	for _, count := range run.PhaseCounts {
+		if count.Phase == "insert" {
+			value.InsertedRows += count.Succeeded
+		}
+	}
+	for _, measurement := range run.Measurements {
+		if !measurement.Failed {
+			value.ElapsedMilliseconds += measurement.ElapsedMilliseconds
+		}
+	}
+	if value.ElapsedMilliseconds != 0 {
+		throughput := float64(value.InsertedRows) / (float64(value.ElapsedMilliseconds) / 1000)
+		value.Throughput = &throughput
+	}
+
+	return value
 }
 
 // 検証実行プレビュー生成

@@ -59,6 +59,7 @@ type verificationScenarioHandlerRepositoryStub struct {
 	runDetail              domain.VerificationRun
 	runDetailFound         bool
 	runDetailErr           error
+	runDetails             map[string]verificationScenarioHandlerRunDetail
 	activeRunID            string
 	activeRunState         string
 	activeRunFound         bool
@@ -73,6 +74,12 @@ type verificationScenarioHandlerRepositoryStub struct {
 type verificationScenarioHandlerWorkspaceStub struct {
 	createErr error
 	deleteErr error
+}
+
+type verificationScenarioHandlerRunDetail struct {
+	run   domain.VerificationRun
+	found bool
+	err   error
 }
 
 // 検証実行詳細取得応答検証
@@ -238,6 +245,226 @@ func TestAppHandlerGetVerificationRun(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got.Data, tt.wantData) {
 				t.Errorf("GetVerificationRun() Data = %#v, want %#v", got.Data, tt.wantData)
+			}
+		})
+	}
+}
+
+// 検証実行比較応答検証
+func TestAppHandlerCompareVerificationRuns(t *testing.T) {
+	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
+	throughput := 100.0
+	differenceThroughput := 0.0
+	tests := []struct {
+		name           string
+		request        CompareVerificationRunsRequest
+		useCaseNil     bool
+		repository     verificationScenarioHandlerRepositoryStub
+		wantCode       apperr.Code
+		wantData       *VerificationRunComparisonResponse
+		sensitiveTexts []string
+	}{
+		{
+			name: "未注入ユースケースを安全な失敗で返す",
+			request: CompareVerificationRunsRequest{
+				BaseRunID:       "run-base",
+				ComparisonRunID: "run-comparison",
+			},
+			useCaseNil: true,
+			wantCode:   apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "比較DTOを返す",
+			request: CompareVerificationRunsRequest{
+				BaseRunID:       "run-base",
+				ComparisonRunID: "run-comparison",
+			},
+			repository: verificationScenarioHandlerRepositoryStub{
+				runDetails: map[string]verificationScenarioHandlerRunDetail{
+					"run-base": {
+						run: domain.VerificationRun{
+							RunID:      "run-base",
+							ScenarioID: "scenario-1",
+							PhaseCounts: []domain.VerificationRunPhaseCount{
+								{
+									Phase:     "insert",
+									Succeeded: 1,
+								},
+							},
+							Measurements: []domain.VerificationRunMeasurement{
+								{
+									ElapsedMilliseconds: 10,
+								},
+							},
+							Observations: []domain.VerificationRunObservation{
+								{
+									Kind:    "base",
+									Message: "基準の観測",
+								},
+							},
+						},
+						found: true,
+					},
+					"run-comparison": {
+						run: domain.VerificationRun{
+							RunID:      "run-comparison",
+							ScenarioID: "scenario-1",
+							PhaseCounts: []domain.VerificationRunPhaseCount{
+								{
+									Phase:     "insert",
+									Succeeded: 2,
+								},
+							},
+							Measurements: []domain.VerificationRunMeasurement{
+								{
+									ElapsedMilliseconds: 20,
+								},
+							},
+						},
+						found: true,
+					},
+				},
+			},
+			wantData: &VerificationRunComparisonResponse{
+				Base: VerificationRunComparisonValueResponse{
+					RunID:               "run-base",
+					InsertedRows:        1,
+					ElapsedMilliseconds: 10,
+					Throughput:          &throughput,
+					Observations: []VerificationRunObservationResponse{
+						{
+							Kind:    "base",
+							Message: "基準の観測",
+						},
+					},
+				},
+				Comparison: VerificationRunComparisonValueResponse{
+					RunID:               "run-comparison",
+					InsertedRows:        2,
+					ElapsedMilliseconds: 20,
+					Throughput:          &throughput,
+					Observations:        []VerificationRunObservationResponse{},
+				},
+				Difference: VerificationRunComparisonDifferenceResponse{
+					InsertedRows:        1,
+					ElapsedMilliseconds: 10,
+					Throughput:          &differenceThroughput,
+				},
+			},
+		},
+		{
+			name: "不正な入力を安全な失敗で返す",
+			request: CompareVerificationRunsRequest{
+				BaseRunID:       "run-1",
+				ComparisonRunID: "run-1",
+			},
+			wantCode: apperr.CodeValidationFailed,
+		},
+		{
+			name: "別シナリオを安全な失敗で返す",
+			request: CompareVerificationRunsRequest{
+				BaseRunID:       "run-base",
+				ComparisonRunID: "run-comparison",
+			},
+			repository: verificationScenarioHandlerRepositoryStub{
+				runDetails: map[string]verificationScenarioHandlerRunDetail{
+					"run-base": {
+						run: domain.VerificationRun{
+							RunID:      "run-base",
+							ScenarioID: "scenario-1",
+						},
+						found: true,
+					},
+					"run-comparison": {
+						run: domain.VerificationRun{
+							RunID:      "run-comparison",
+							ScenarioID: "scenario-2",
+						},
+						found: true,
+					},
+				},
+			},
+			wantCode: apperr.CodeValidationFailed,
+		},
+		{
+			name: "リポジトリ障害の機密情報を応答とログへ出さない",
+			request: CompareVerificationRunsRequest{
+				BaseRunID:       "run-base",
+				ComparisonRunID: "run-comparison",
+			},
+			repository: verificationScenarioHandlerRepositoryStub{
+				runDetails: map[string]verificationScenarioHandlerRunDetail{
+					"run-base": {
+						run: domain.VerificationRun{
+							RunID:      "run-base",
+							ScenarioID: "scenario-1",
+						},
+						found: true,
+					},
+					"run-comparison": {
+						err: errors.New("postgres://db-user:db-password@db.example.test:5432/verification"),
+					},
+				},
+			},
+			wantCode: apperr.CodeScenarioStoreFailed,
+			sensitiveTexts: []string{
+				"db-user",
+				"db-password",
+				"db.example.test",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			var scenarioUseCase *usecase.VerificationScenarioUseCase
+			if !tt.useCaseNil {
+				scenarioUseCase = usecase.NewVerificationScenarioUseCase(
+					verificationScenarioHandlerProfilesStub{
+						profiles: []domain.Profile{profile},
+						activeID: stringPointer(profile.ID),
+					},
+					tt.repository,
+				)
+			}
+			handler := NewAppHandler(
+				applogger.NewWithWriter(&logs, slog.LevelDebug),
+				config.NewStore(t.TempDir()),
+				nil,
+				scenarioUseCase,
+			)
+
+			got := handler.CompareVerificationRuns(tt.request)
+			if tt.wantCode != "" {
+				if got.Data != nil {
+					t.Errorf("CompareVerificationRuns() Data = %#v, want nil", got.Data)
+				}
+				if got.Error == nil {
+					t.Fatal("CompareVerificationRuns() Error = nil, want error response")
+				}
+				if got.Error.Code != string(tt.wantCode) {
+					t.Errorf("CompareVerificationRuns() Error.Code = %q, want %q", got.Error.Code, tt.wantCode)
+				}
+				if len(tt.sensitiveTexts) > 0 && !bytes.Contains(logs.Bytes(), []byte("code="+string(tt.wantCode))) {
+					t.Errorf("log = %q, want code=%s", logs.String(), tt.wantCode)
+				}
+				for _, sensitiveText := range tt.sensitiveTexts {
+					if strings.Contains(got.Error.Message, sensitiveText) {
+						t.Errorf("CompareVerificationRuns() Error.Message = %q, must not contain %q", got.Error.Message, sensitiveText)
+					}
+					if bytes.Contains(logs.Bytes(), []byte(sensitiveText)) {
+						t.Errorf("log = %q, must not contain %q", logs.String(), sensitiveText)
+					}
+				}
+
+				return
+			}
+			if got.Error != nil {
+				t.Fatalf("CompareVerificationRuns() Error = %#v, want nil", got.Error)
+			}
+			if !reflect.DeepEqual(got.Data, tt.wantData) {
+				t.Errorf("CompareVerificationRuns() Data = %#v, want %#v", got.Data, tt.wantData)
 			}
 		})
 	}
@@ -696,7 +923,13 @@ func (s verificationScenarioHandlerRepositoryStub) GetVerificationRunState(conte
 }
 
 // 検証実行詳細取得再現
-func (s verificationScenarioHandlerRepositoryStub) GetVerificationRun(context.Context, string, string) (domain.VerificationRun, bool, error) {
+func (s verificationScenarioHandlerRepositoryStub) GetVerificationRun(_ context.Context, _ string, runID string) (domain.VerificationRun, bool, error) {
+	if s.runDetails != nil {
+		detail := s.runDetails[runID]
+
+		return detail.run, detail.found, detail.err
+	}
+
 	return s.runDetail, s.runDetailFound, s.runDetailErr
 }
 

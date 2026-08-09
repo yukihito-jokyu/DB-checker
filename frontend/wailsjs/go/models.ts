@@ -134,6 +134,20 @@ export namespace wails {
 	        this.value = source["value"];
 	    }
 	}
+	export class CompareVerificationRunsRequest {
+	    baseRunId: string;
+	    comparisonRunId: string;
+
+	    static createFrom(source: any = {}) {
+	        return new CompareVerificationRunsRequest(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.baseRunId = source["baseRunId"];
+	        this.comparisonRunId = source["comparisonRunId"];
+	    }
+	}
 	export class ProfileResponse {
 	    id: string;
 	    name: string;
@@ -1508,6 +1522,140 @@ export namespace wails {
 		    return a;
 		}
 	}
+	export class VerificationRunComparisonDifferenceResponse {
+	    insertedRows: number;
+	    elapsedMilliseconds: number;
+	    throughput?: number;
+
+	    static createFrom(source: any = {}) {
+	        return new VerificationRunComparisonDifferenceResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.insertedRows = source["insertedRows"];
+	        this.elapsedMilliseconds = source["elapsedMilliseconds"];
+	        this.throughput = source["throughput"];
+	    }
+	}
+	export class VerificationRunObservationResponse {
+	    kind: string;
+	    message: string;
+
+	    static createFrom(source: any = {}) {
+	        return new VerificationRunObservationResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.message = source["message"];
+	    }
+	}
+	export class VerificationRunComparisonValueResponse {
+	    runId: string;
+	    insertedRows: number;
+	    elapsedMilliseconds: number;
+	    throughput?: number;
+	    observations: VerificationRunObservationResponse[];
+
+	    static createFrom(source: any = {}) {
+	        return new VerificationRunComparisonValueResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.runId = source["runId"];
+	        this.insertedRows = source["insertedRows"];
+	        this.elapsedMilliseconds = source["elapsedMilliseconds"];
+	        this.throughput = source["throughput"];
+	        this.observations = this.convertValues(source["observations"], VerificationRunObservationResponse);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class VerificationRunComparisonResponse {
+	    base: VerificationRunComparisonValueResponse;
+	    comparison: VerificationRunComparisonValueResponse;
+	    difference: VerificationRunComparisonDifferenceResponse;
+
+	    static createFrom(source: any = {}) {
+	        return new VerificationRunComparisonResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.base = this.convertValues(source["base"], VerificationRunComparisonValueResponse);
+	        this.comparison = this.convertValues(source["comparison"], VerificationRunComparisonValueResponse);
+	        this.difference = this.convertValues(source["difference"], VerificationRunComparisonDifferenceResponse);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunComparisonResponse_ {
+	    data?: VerificationRunComparisonResponse;
+	    error?: ErrorResponse;
+
+	    static createFrom(source: any = {}) {
+	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunComparisonResponse_(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.data = this.convertValues(source["data"], VerificationRunComparisonResponse);
+	        this.error = this.convertValues(source["error"], ErrorResponse);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class VerificationRunPreviewTableResponse {
 	    name: string;
 	    rowCount: number;
@@ -1612,20 +1760,6 @@ export namespace wails {
 	        this.estimatedRows = source["estimatedRows"];
 	        this.actualRows = source["actualRows"];
 	        this.usesIndex = source["usesIndex"];
-	    }
-	}
-	export class VerificationRunObservationResponse {
-	    kind: string;
-	    message: string;
-
-	    static createFrom(source: any = {}) {
-	        return new VerificationRunObservationResponse(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.kind = source["kind"];
-	        this.message = source["message"];
 	    }
 	}
 	export class VerificationRunMeasurementResponse {
@@ -2043,6 +2177,9 @@ export namespace wails {
 	        this.definition = source["definition"];
 	    }
 	}
+
+
+
 
 
 
