@@ -716,6 +716,47 @@ func (u *VerificationScenarioUseCase) GetVerificationRun(ctx context.Context, ru
 	return run, nil
 }
 
+// 検証実行比較取得
+func (u *VerificationScenarioUseCase) CompareVerificationRuns(ctx context.Context, baseRunID, comparisonRunID string) (domain.VerificationRunComparison, error) {
+	if baseRunID == "" || comparisonRunID == "" || baseRunID == comparisonRunID {
+		return domain.VerificationRunComparison{}, apperr.New(apperr.CodeValidationFailed)
+	}
+
+	profiles, activeID, err := u.profiles.LoadProfiles()
+	if err != nil {
+		return domain.VerificationRunComparison{}, err
+	}
+	if activeID == nil || !containsVerificationScenarioProfile(profiles, *activeID) {
+		return domain.VerificationRunComparison{}, apperr.New(apperr.CodeProfileNotFound)
+	}
+	results, ok := u.repository.(VerificationRunResultRepository)
+	if !ok {
+		return domain.VerificationRunComparison{}, apperr.New(apperr.CodeScenarioStoreFailed)
+	}
+
+	base, found, err := results.GetVerificationRun(ctx, *activeID, baseRunID)
+	if err != nil {
+		return domain.VerificationRunComparison{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !found {
+		return domain.VerificationRunComparison{}, apperr.New(apperr.CodeScenarioNotFound)
+	}
+	comparison, found, err := results.GetVerificationRun(ctx, *activeID, comparisonRunID)
+	if err != nil {
+		return domain.VerificationRunComparison{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !found {
+		return domain.VerificationRunComparison{}, apperr.New(apperr.CodeScenarioNotFound)
+	}
+
+	result, err := domain.CompareVerificationRuns(base, comparison)
+	if err != nil {
+		return domain.VerificationRunComparison{}, apperr.Wrap(apperr.CodeValidationFailed, err)
+	}
+
+	return result, nil
+}
+
 // 検証実行結果保存
 func (u *VerificationScenarioUseCase) SaveVerificationRunResult(ctx context.Context, run domain.VerificationRun) error {
 	profiles, activeID, err := u.profiles.LoadProfiles()
