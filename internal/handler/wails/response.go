@@ -118,6 +118,10 @@ type PrepareVerificationRunRequest struct {
 	RunID      string `json:"runId"`
 }
 
+type StartVerificationRunResponse struct {
+	RunID string `json:"runId"`
+}
+
 type UpdateVerificationRunStateRequest struct {
 	RunID string `json:"runId"`
 	State string `json:"state"`

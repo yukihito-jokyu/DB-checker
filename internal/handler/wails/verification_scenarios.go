@@ -212,6 +212,26 @@ func (h *AppHandler) PrepareVerificationRun(request PrepareVerificationRunReques
 	return OK(struct{}{})
 }
 
+// 検証実行開始受付
+func (h *AppHandler) StartVerificationRun(scenarioID string) Response[StartVerificationRunResponse] {
+	h.logger.Info(context.Background(), "verification run start requested", slog.String("operation", "verification_run_start"))
+	if h.verificationScenarios == nil {
+		err := apperr.New(apperr.CodeScenarioStoreFailed)
+		h.logFailureWithCode("verification run start failed", "verification_run_start", err)
+
+		return Fail[StartVerificationRunResponse](err)
+	}
+
+	runID, err := h.verificationScenarios.StartVerificationRun(context.Background(), scenarioID)
+	if err != nil {
+		h.logFailureWithCode("verification run start failed", "verification_run_start", err)
+
+		return Fail[StartVerificationRunResponse](err)
+	}
+
+	return OK(StartVerificationRunResponse{RunID: runID})
+}
+
 // 検証実行状態更新
 func (h *AppHandler) UpdateVerificationRunState(request UpdateVerificationRunStateRequest) Response[struct{}] {
 	h.logger.Info(context.Background(), "verification run state update requested", slog.String("operation", "verification_run_state_update"))
