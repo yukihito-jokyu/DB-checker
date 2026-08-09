@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,9 @@ type verificationScenarioHandlerRepositoryStub struct {
 	runState               string
 	runFound               bool
 	runErr                 error
+	runDetail              domain.VerificationRun
+	runDetailFound         bool
+	runDetailErr           error
 	activeRunID            string
 	activeRunState         string
 	activeRunFound         bool
@@ -69,6 +73,174 @@ type verificationScenarioHandlerRepositoryStub struct {
 type verificationScenarioHandlerWorkspaceStub struct {
 	createErr error
 	deleteErr error
+}
+
+// 検証実行詳細取得応答検証
+func TestAppHandlerGetVerificationRun(t *testing.T) {
+	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
+	estimatedRows := 10
+	actualRows := 12
+	run := domain.VerificationRun{
+		RunID:      "run-1",
+		ScenarioID: "scenario-1",
+		State:      "succeeded",
+		PhaseCounts: []domain.VerificationRunPhaseCount{
+			{
+				Phase:     "insert",
+				Completed: 3,
+				Total:     4,
+				Succeeded: 3,
+				Failed:    1,
+			},
+		},
+		Measurements: []domain.VerificationRunMeasurement{
+			{
+				Name:                "select-orders",
+				ElapsedMilliseconds: 25,
+				RowCount:            12,
+			},
+		},
+		Observations: []domain.VerificationRunObservation{
+			{
+				Kind:    "estimated-actual-rows",
+				Message: "推定行数と実測行数が異なります",
+			},
+		},
+		PlanSummaries: []domain.VerificationRunPlanSummary{
+			{
+				Operation:     "select-orders",
+				NodeType:      "index scan",
+				EstimatedRows: &estimatedRows,
+				ActualRows:    &actualRows,
+				UsesIndex:     true,
+			},
+		},
+	}
+	tests := []struct {
+		name       string
+		profiles   verificationScenarioHandlerProfilesStub
+		repo       verificationScenarioHandlerRepositoryStub
+		useCaseNil bool
+		wantCode   apperr.Code
+		wantData   *VerificationRunResponse
+	}{
+		{
+			name:       "未注入ユースケースを安全な失敗で返す",
+			useCaseNil: true,
+			wantCode:   apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "全詳細DTOを返す",
+			profiles: verificationScenarioHandlerProfilesStub{
+				profiles: []domain.Profile{profile},
+				activeID: stringPointer(profile.ID),
+			},
+			repo: verificationScenarioHandlerRepositoryStub{
+				runDetail:      run,
+				runDetailFound: true,
+			},
+			wantData: &VerificationRunResponse{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+				State:      "succeeded",
+				PhaseCounts: []VerificationRunPhaseCountResponse{
+					{
+						Phase:     "insert",
+						Completed: 3,
+						Total:     4,
+						Succeeded: 3,
+						Failed:    1,
+					},
+				},
+				Measurements: []VerificationRunMeasurementResponse{
+					{
+						Name:                "select-orders",
+						ElapsedMilliseconds: 25,
+						RowCount:            12,
+						Failed:              false,
+					},
+				},
+				Observations: []VerificationRunObservationResponse{
+					{
+						Kind:    "estimated-actual-rows",
+						Message: "推定行数と実測行数が異なります",
+					},
+				},
+				PlanSummaries: []VerificationRunPlanSummaryResponse{
+					{
+						Operation:     "select-orders",
+						NodeType:      "index scan",
+						EstimatedRows: &estimatedRows,
+						ActualRows:    &actualRows,
+						UsesIndex:     true,
+					},
+				},
+			},
+		},
+		{
+			name:     "アクティブプロファイルなしを安全な失敗で返す",
+			wantCode: apperr.CodeProfileNotFound,
+		},
+		{
+			name: "未発見を安全な失敗で返す",
+			profiles: verificationScenarioHandlerProfilesStub{
+				profiles: []domain.Profile{profile},
+				activeID: stringPointer(profile.ID),
+			},
+			wantCode: apperr.CodeScenarioNotFound,
+		},
+		{
+			name: "リポジトリ障害を機密情報なしで返す",
+			profiles: verificationScenarioHandlerProfilesStub{
+				profiles: []domain.Profile{profile},
+				activeID: stringPointer(profile.ID),
+			},
+			repo: verificationScenarioHandlerRepositoryStub{
+				runDetailErr: errors.New("dsn=file:/private/secret password=secret"),
+			},
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			var scenarioUseCase *usecase.VerificationScenarioUseCase
+			if !tt.useCaseNil {
+				scenarioUseCase = usecase.NewVerificationScenarioUseCase(tt.profiles, tt.repo)
+			}
+			handler := NewAppHandler(
+				applogger.NewWithWriter(&logs, slog.LevelDebug),
+				config.NewStore(t.TempDir()),
+				nil,
+				scenarioUseCase,
+			)
+
+			got := handler.GetVerificationRun("run-1")
+			if tt.wantCode != "" {
+				if got.Data != nil {
+					t.Errorf("GetVerificationRun() Data = %#v, want nil", got.Data)
+				}
+				if got.Error == nil {
+					t.Fatal("GetVerificationRun() Error = nil, want error response")
+				}
+				if got.Error.Code != string(tt.wantCode) {
+					t.Errorf("GetVerificationRun() Error.Code = %q, want %q", got.Error.Code, tt.wantCode)
+				}
+				if strings.Contains(got.Error.Message, "secret") || strings.Contains(logs.String(), "secret") {
+					t.Errorf("GetVerificationRun() secret exposure = response %q, logs %q", got.Error.Message, logs.String())
+				}
+
+				return
+			}
+			if got.Error != nil {
+				t.Fatalf("GetVerificationRun() Error = %#v, want nil", got.Error)
+			}
+			if !reflect.DeepEqual(got.Data, tt.wantData) {
+				t.Errorf("GetVerificationRun() Data = %#v, want %#v", got.Data, tt.wantData)
+			}
+		})
+	}
 }
 
 // 検証実行プレビュー要求検証
@@ -519,8 +691,18 @@ func (s verificationScenarioHandlerRepositoryStub) CreateVerificationRun(context
 }
 
 // 実行状態取得再現
-func (s verificationScenarioHandlerRepositoryStub) GetVerificationRun(context.Context, string, string) (string, string, bool, error) {
+func (s verificationScenarioHandlerRepositoryStub) GetVerificationRunState(context.Context, string, string) (string, string, bool, error) {
 	return s.runScenarioID, s.runState, s.runFound, s.runErr
+}
+
+// 検証実行詳細取得再現
+func (s verificationScenarioHandlerRepositoryStub) GetVerificationRun(context.Context, string, string) (domain.VerificationRun, bool, error) {
+	return s.runDetail, s.runDetailFound, s.runDetailErr
+}
+
+// 検証実行結果保存再現
+func (verificationScenarioHandlerRepositoryStub) SaveVerificationRunResult(context.Context, string, domain.VerificationRun) (bool, error) {
+	return true, nil
 }
 
 // 実行中run取得再現

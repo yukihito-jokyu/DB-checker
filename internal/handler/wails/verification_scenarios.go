@@ -323,6 +323,26 @@ func (h *AppHandler) ListVerificationRuns(scenarioID string) Response[[]Verifica
 	return OK(responses)
 }
 
+// 検証実行詳細取得
+func (h *AppHandler) GetVerificationRun(runID string) Response[VerificationRunResponse] {
+	h.logger.Info(context.Background(), "verification run requested", slog.String("operation", "verification_run_get"))
+	if h.verificationScenarios == nil {
+		err := apperr.New(apperr.CodeScenarioStoreFailed)
+		h.logFailureWithCode("verification run get failed", "verification_run_get", err)
+
+		return Fail[VerificationRunResponse](err)
+	}
+
+	run, err := h.verificationScenarios.GetVerificationRun(context.Background(), runID)
+	if err != nil {
+		h.logFailureWithCode("verification run get failed", "verification_run_get", err)
+
+		return Fail[VerificationRunResponse](err)
+	}
+
+	return OK(verificationRunResponse(run))
+}
+
 // 検証シナリオ詳細取得
 func (h *AppHandler) GetVerificationScenario(scenarioID string) Response[VerificationScenarioResponse] {
 	h.logger.Info(context.Background(), "verification scenario requested", slog.String("operation", "verification_scenario_get"))
@@ -400,4 +420,23 @@ func verificationRunPreviewTablesResponse(tables []domain.VerificationRunPreview
 	}
 
 	return responses
+}
+
+// 検証実行詳細応答変換
+func verificationRunResponse(run domain.VerificationRun) VerificationRunResponse {
+	response := VerificationRunResponse{RunID: run.RunID, ScenarioID: run.ScenarioID, State: run.State, PhaseCounts: make([]VerificationRunPhaseCountResponse, 0, len(run.PhaseCounts)), Measurements: make([]VerificationRunMeasurementResponse, 0, len(run.Measurements)), Observations: make([]VerificationRunObservationResponse, 0, len(run.Observations)), PlanSummaries: make([]VerificationRunPlanSummaryResponse, 0, len(run.PlanSummaries))}
+	for _, value := range run.PhaseCounts {
+		response.PhaseCounts = append(response.PhaseCounts, VerificationRunPhaseCountResponse{Phase: value.Phase, Completed: value.Completed, Total: value.Total, Succeeded: value.Succeeded, Failed: value.Failed})
+	}
+	for _, value := range run.Measurements {
+		response.Measurements = append(response.Measurements, VerificationRunMeasurementResponse{Name: value.Name, ElapsedMilliseconds: value.ElapsedMilliseconds, RowCount: value.RowCount, Failed: value.Failed})
+	}
+	for _, value := range run.Observations {
+		response.Observations = append(response.Observations, VerificationRunObservationResponse{Kind: value.Kind, Message: value.Message})
+	}
+	for _, value := range run.PlanSummaries {
+		response.PlanSummaries = append(response.PlanSummaries, VerificationRunPlanSummaryResponse{Operation: value.Operation, NodeType: value.NodeType, EstimatedRows: value.EstimatedRows, ActualRows: value.ActualRows, UsesIndex: value.UsesIndex})
+	}
+
+	return response
 }

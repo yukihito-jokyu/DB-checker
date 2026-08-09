@@ -62,6 +62,10 @@ export function GetTableStructure(arg1) {
   return window['go']['wails']['AppHandler']['GetTableStructure'](arg1);
 }
 
+export function GetVerificationRun(arg1) {
+  return window['go']['wails']['AppHandler']['GetVerificationRun'](arg1);
+}
+
 export function GetVerificationScenario(arg1) {
   return window['go']['wails']['AppHandler']['GetVerificationScenario'](arg1);
 }
