@@ -82,6 +82,10 @@ export function ListTableRows(arg1) {
   return window['go']['wails']['AppHandler']['ListTableRows'](arg1);
 }
 
+export function ListVerificationRuns(arg1) {
+  return window['go']['wails']['AppHandler']['ListVerificationRuns'](arg1);
+}
+
 export function ListVerificationScenarios() {
   return window['go']['wails']['AppHandler']['ListVerificationScenarios']();
 }
