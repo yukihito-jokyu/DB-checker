@@ -46,6 +46,11 @@ type VerificationScenarioSummaryResponse struct {
 	UpdatedAt    string `json:"updatedAt"`
 }
 
+type VerificationRunSummaryResponse struct {
+	RunID string `json:"runId"`
+	State string `json:"state"`
+}
+
 type VerificationScenarioResponse struct {
 	ID            string         `json:"id"`
 	Name          string         `json:"name"`

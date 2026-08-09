@@ -27,6 +27,7 @@ type VerificationRunPreviewRepository interface {
 type VerificationScenarioRepository interface {
 	CreateVerificationScenario(context.Context, string, domain.VerificationScenario) error
 	ListVerificationScenarios(context.Context, string) ([]domain.VerificationScenarioSummary, error)
+	ListVerificationRuns(context.Context, string, string) ([]domain.VerificationRunSummary, error)
 	GetVerificationScenario(context.Context, string, string) (domain.VerificationScenario, bool, error)
 	UpdateVerificationScenario(context.Context, string, domain.VerificationScenario) (bool, error)
 	DeleteVerificationScenario(context.Context, string, string, bool) (bool, bool, bool, error)
@@ -656,6 +657,32 @@ func (u *VerificationScenarioUseCase) ListVerificationScenarios(ctx context.Cont
 	}
 
 	return scenarios, nil
+}
+
+// 検証実行履歴一覧取得
+func (u *VerificationScenarioUseCase) ListVerificationRuns(ctx context.Context, scenarioID string) ([]domain.VerificationRunSummary, error) {
+	profiles, activeID, err := u.profiles.LoadProfiles()
+	if err != nil {
+		return nil, err
+	}
+	if activeID == nil || !containsVerificationScenarioProfile(profiles, *activeID) {
+		return nil, apperr.New(apperr.CodeProfileNotFound)
+	}
+
+	_, found, err := u.repository.GetVerificationScenario(ctx, *activeID, scenarioID)
+	if err != nil {
+		return nil, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !found {
+		return nil, apperr.New(apperr.CodeScenarioNotFound)
+	}
+
+	runs, err := u.repository.ListVerificationRuns(ctx, *activeID, scenarioID)
+	if err != nil {
+		return nil, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+
+	return runs, nil
 }
 
 // 検証実行プレビュー取得

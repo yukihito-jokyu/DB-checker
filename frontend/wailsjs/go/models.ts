@@ -730,6 +730,52 @@ export namespace wails {
 	    }
 	}
 
+	export class VerificationRunSummaryResponse {
+	    runId: string;
+	    state: string;
+
+	    static createFrom(source: any = {}) {
+	        return new VerificationRunSummaryResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.runId = source["runId"];
+	        this.state = source["state"];
+	    }
+	}
+	export class Response___github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunSummaryResponse_ {
+	    data?: VerificationRunSummaryResponse[];
+	    error?: ErrorResponse;
+
+	    static createFrom(source: any = {}) {
+	        return new Response___github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunSummaryResponse_(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.data = this.convertValues(source["data"], VerificationRunSummaryResponse);
+	        this.error = this.convertValues(source["error"], ErrorResponse);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class VerificationScenarioSummaryResponse {
 	    id: string;
 	    name: string;
@@ -1851,6 +1897,7 @@ export namespace wails {
 	        this.definition = source["definition"];
 	    }
 	}
+
 
 
 

@@ -23,6 +23,11 @@ type VerificationScenarioSummary struct {
 	UpdatedAt    time.Time
 }
 
+type VerificationRunSummary struct {
+	RunID string
+	State string
+}
+
 type VerificationScenario struct {
 	ID            string
 	Name          string
