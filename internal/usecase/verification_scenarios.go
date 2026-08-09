@@ -164,47 +164,55 @@ func (u *VerificationScenarioUseCase) DeleteVerificationScenario(ctx context.Con
 }
 
 // 検証ワークスペース終了
-func (u *VerificationScenarioUseCase) ExitVerificationWorkspace(ctx context.Context, scenarioID string) error {
+func (u *VerificationScenarioUseCase) ExitVerificationWorkspace(ctx context.Context) (domain.VerificationWorkspace, error) {
 	profiles, activeID, err := u.profiles.LoadProfiles()
 	if err != nil {
-		return err
+		return domain.VerificationWorkspace{}, err
 	}
 	if activeID == nil || !containsVerificationScenarioProfile(profiles, *activeID) {
-		return apperr.New(apperr.CodeProfileNotFound)
+		return domain.VerificationWorkspace{}, apperr.New(apperr.CodeProfileNotFound)
 	}
 	states, ok := u.repository.(VerificationWorkspaceStateRepository)
 	if !ok {
-		return apperr.New(apperr.CodeScenarioStoreFailed)
+		return domain.VerificationWorkspace{}, apperr.New(apperr.CodeScenarioStoreFailed)
 	}
-	_, found, err := u.repository.GetVerificationScenario(ctx, *activeID, scenarioID)
+
+	scenarioID, found, err := states.GetCurrentVerificationWorkspace(ctx, *activeID)
 	if err != nil {
-		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		return domain.VerificationWorkspace{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
 	if !found {
-		return apperr.New(apperr.CodeScenarioNotFound)
+		return domain.VerificationWorkspace{Mode: "normal"}, nil
 	}
 	state, name, exists, err := states.GetVerificationWorkspace(ctx, *activeID, scenarioID)
 	if err != nil {
-		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		return domain.VerificationWorkspace{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
-	if !exists || state != "test" {
-		return apperr.New(apperr.CodeScenarioBusy)
+	if !exists || state == "inactive" {
+		if err := states.DeleteCurrentVerificationWorkspace(ctx, *activeID, scenarioID); err != nil {
+			return domain.VerificationWorkspace{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		}
+
+		return domain.VerificationWorkspace{Mode: "normal"}, nil
+	}
+	if state != "test" {
+		return domain.VerificationWorkspace{Mode: "normal"}, nil
 	}
 	busy, err := states.IsVerificationRunBusy(ctx, *activeID, scenarioID)
 	if err != nil {
-		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		return domain.VerificationWorkspace{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
 	if busy {
-		return apperr.New(apperr.CodeScenarioBusy)
+		return domain.VerificationWorkspace{}, apperr.New(apperr.CodeScenarioBusy)
 	}
 	if err := states.SaveVerificationWorkspace(ctx, *activeID, scenarioID, name, "inactive"); err != nil {
-		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		return domain.VerificationWorkspace{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
 	if err := states.DeleteCurrentVerificationWorkspace(ctx, *activeID, scenarioID); err != nil {
-		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		return domain.VerificationWorkspace{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
 
-	return nil
+	return domain.VerificationWorkspace{Mode: "normal"}, nil
 }
 
 // 検証ワークスペース開始
