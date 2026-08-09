@@ -9,6 +9,7 @@ import (
 	"net"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/yukihito-jokyu/DB-checker/internal/domain"
@@ -63,15 +64,317 @@ func (r *VerificationWorkspaceRepository) CreateWorkspace(ctx context.Context, p
 	}
 	defer database.Close()
 
-	statement := "CREATE DATABASE IF NOT EXISTS " + quoteVerificationIdentifier(profile.DBType, workspaceName) //nolint:gosec // workspaceNameは内部生成した英数字とアンダースコアだけに検証済み。
-	if profile.DBType == domain.DBTypePostgres {
-		statement = "CREATE SCHEMA IF NOT EXISTS " + quoteVerificationIdentifier(profile.DBType, workspaceName)
-	}
-	if _, err := database.ExecContext(ctx, statement); err != nil {
+	if err := ctx.Err(); err != nil {
 		return errors.New("create verification workspace")
+	}
+	sourceName := profile.Database
+	if profile.DBType == domain.DBTypePostgres {
+		sourceName = profile.Schema
+	}
+	foreignKeys, err := verificationForeignKeys(ctx, database, profile.DBType, sourceName)
+	if err != nil {
+		return errors.New("inspect verification workspace foreign keys")
+	}
+	if hasExternalVerificationForeignKey(foreignKeys, sourceName) {
+		return errors.New("verification workspace has an external foreign key")
+	}
+	exists, err := verificationNamespaceExists(ctx, database, profile.DBType, workspaceName)
+	if err != nil {
+		return errors.New("recover verification workspace")
+	}
+	// creating状態の再試行では、前回の補償削除に失敗したnamespaceを先に除去する。
+	if exists {
+		if err := deleteVerificationNamespace(ctx, database, profile.DBType, workspaceName); err != nil {
+			return errors.New("recover verification workspace")
+		}
+	}
+	if err := createVerificationNamespace(ctx, database, profile, workspaceName); err != nil {
+		return errors.New("create verification workspace")
+	}
+	if err := copyVerificationStructure(ctx, database, profile, workspaceName, foreignKeys); err != nil {
+		if cleanupErr := deleteVerificationNamespace(ctx, database, profile.DBType, workspaceName); cleanupErr != nil {
+			return errors.New("cleanup verification workspace")
+		}
+
+		return errors.New("copy verification workspace structure")
 	}
 
 	return nil
+}
+
+// 検証namespace削除
+func deleteVerificationNamespace(ctx context.Context, database *sql.DB, dbType domain.DBType, workspaceName string) error {
+	statement := "DROP DATABASE IF EXISTS " + quoteVerificationIdentifier(dbType, workspaceName) //nolint:gosec // workspaceNameは内部生成した英数字とアンダースコアだけに検証済み。
+	if dbType == domain.DBTypePostgres {
+		statement = "DROP SCHEMA IF EXISTS " + quoteVerificationIdentifier(dbType, workspaceName) + " CASCADE"
+	}
+
+	_, err := database.ExecContext(ctx, statement)
+
+	return err
+}
+
+// 検証namespace作成
+func createVerificationNamespace(ctx context.Context, database *sql.DB, profile domain.Profile, workspaceName string) error {
+	statement := "CREATE DATABASE " + quoteVerificationIdentifier(profile.DBType, workspaceName) //nolint:gosec // workspaceNameは内部生成した英数字とアンダースコアだけに検証済み。
+	if profile.DBType == domain.DBTypePostgres {
+		statement = "CREATE SCHEMA " + quoteVerificationIdentifier(profile.DBType, workspaceName)
+	}
+
+	_, err := database.ExecContext(ctx, statement)
+
+	return err
+}
+
+// 検証namespace存在確認
+func verificationNamespaceExists(ctx context.Context, database *sql.DB, dbType domain.DBType, workspaceName string) (bool, error) {
+	statement := `SELECT EXISTS(SELECT 1 FROM information_schema.schemata WHERE schema_name = ?)`
+	if dbType == domain.DBTypePostgres {
+		statement = `SELECT EXISTS(SELECT 1 FROM information_schema.schemata WHERE schema_name = $1)`
+	}
+
+	var exists bool
+	if err := database.QueryRowContext(ctx, statement, workspaceName).Scan(&exists); err != nil {
+		return false, err
+	}
+
+	return exists, nil
+}
+
+// 検証構造複製
+func copyVerificationStructure(ctx context.Context, database *sql.DB, profile domain.Profile, workspaceName string, foreignKeys []verificationForeignKey) error {
+	if profile.DBType == domain.DBTypeMySQL {
+		return copyMySQLVerificationStructure(ctx, database, profile.Database, workspaceName, foreignKeys)
+	}
+
+	return copyPostgresVerificationStructure(ctx, database, profile.Schema, workspaceName, foreignKeys)
+}
+
+// MySQL検証構造複製
+func copyMySQLVerificationStructure(ctx context.Context, database *sql.DB, sourceName, workspaceName string, foreignKeys []verificationForeignKey) error {
+	tables, err := verificationTableNames(ctx, database, domain.DBTypeMySQL, sourceName)
+	if err != nil {
+		return err
+	}
+	for _, tableName := range tables {
+		statement := "CREATE TABLE " + quoteVerificationIdentifier(domain.DBTypeMySQL, workspaceName) + "." + quoteVerificationIdentifier(domain.DBTypeMySQL, tableName) + " LIKE " + quoteVerificationIdentifier(domain.DBTypeMySQL, sourceName) + "." + quoteVerificationIdentifier(domain.DBTypeMySQL, tableName) //nolint:gosec // テーブル名はinformation_schemaから取得する。
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+
+	return addVerificationForeignKeys(ctx, database, domain.DBTypeMySQL, workspaceName, foreignKeys)
+}
+
+// PostgreSQL検証構造複製
+func copyPostgresVerificationStructure(ctx context.Context, database *sql.DB, sourceName, workspaceName string, foreignKeys []verificationForeignKey) error {
+	tables, err := verificationTableNames(ctx, database, domain.DBTypePostgres, sourceName)
+	if err != nil {
+		return err
+	}
+	for _, tableName := range tables {
+		statement := "CREATE TABLE " + quoteVerificationIdentifier(domain.DBTypePostgres, workspaceName) + "." + quoteVerificationIdentifier(domain.DBTypePostgres, tableName) + " (LIKE " + quoteVerificationIdentifier(domain.DBTypePostgres, sourceName) + "." + quoteVerificationIdentifier(domain.DBTypePostgres, tableName) + " INCLUDING ALL)" //nolint:gosec // テーブル名はinformation_schemaから取得する。
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	sequences, err := postgresVerificationSequences(ctx, database, sourceName)
+	if err != nil {
+		return err
+	}
+	for _, sequence := range sequences {
+		statement := "CREATE SEQUENCE " + quoteVerificationIdentifier(domain.DBTypePostgres, workspaceName) + "." + quoteVerificationIdentifier(domain.DBTypePostgres, sequence.name) + " AS " + sequence.dataType + " INCREMENT BY " + sequence.increment + " MINVALUE " + sequence.minimum + " MAXVALUE " + sequence.maximum + " START WITH " + sequence.start + " CACHE " + sequence.cache //nolint:gosec // sequence属性はpg_sequencesから取得する。
+		if sequence.cycle {
+			statement += " CYCLE"
+		} else {
+			statement += " NO CYCLE"
+		}
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	if err := copyPostgresSequenceDefaults(ctx, database, sourceName, workspaceName); err != nil {
+		return err
+	}
+
+	return addVerificationForeignKeys(ctx, database, domain.DBTypePostgres, workspaceName, foreignKeys)
+}
+
+// 検証対象テーブル名取得
+func verificationTableNames(ctx context.Context, database *sql.DB, dbType domain.DBType, sourceName string) ([]string, error) {
+	statement := `SELECT table_name FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE' ORDER BY table_name`
+	if dbType == domain.DBTypePostgres {
+		statement = `SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name`
+	}
+	rows, err := database.QueryContext(ctx, statement, sourceName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	tables := make([]string, 0)
+	for rows.Next() {
+		var tableName string
+		if err := rows.Scan(&tableName); err != nil {
+			return nil, err
+		}
+		tables = append(tables, tableName)
+	}
+
+	return tables, rows.Err()
+}
+
+type verificationForeignKey struct {
+	name                string
+	tableName           string
+	columns             []string
+	referencedNamespace string
+	referencedTable     string
+	referencedColumn    []string
+	updateRule          string
+	deleteRule          string
+}
+
+// 検証外部キー取得
+func verificationForeignKeys(ctx context.Context, database *sql.DB, dbType domain.DBType, sourceName string) ([]verificationForeignKey, error) {
+	placeholder := "?"
+	if dbType == domain.DBTypePostgres {
+		placeholder = "$1"
+	}
+	statement := `SELECT kcu.constraint_name, kcu.table_name, kcu.column_name, kcu.ordinal_position, kcu.referenced_table_schema, kcu.referenced_table_name, kcu.referenced_column_name, rc.update_rule, rc.delete_rule FROM information_schema.key_column_usage kcu JOIN information_schema.referential_constraints rc ON rc.constraint_schema = kcu.constraint_schema AND rc.constraint_name = kcu.constraint_name WHERE kcu.table_schema = ` + placeholder + ` AND kcu.referenced_table_name IS NOT NULL ORDER BY kcu.constraint_name, kcu.ordinal_position`
+	if dbType == domain.DBTypePostgres {
+		statement = `SELECT kcu.constraint_name, kcu.table_name, kcu.column_name, kcu.ordinal_position, ukcu.table_schema, ukcu.table_name, ukcu.column_name, rc.update_rule, rc.delete_rule FROM information_schema.key_column_usage kcu JOIN information_schema.referential_constraints rc ON rc.constraint_schema = kcu.constraint_schema AND rc.constraint_name = kcu.constraint_name JOIN information_schema.key_column_usage ukcu ON ukcu.constraint_catalog = rc.unique_constraint_catalog AND ukcu.constraint_schema = rc.unique_constraint_schema AND ukcu.constraint_name = rc.unique_constraint_name AND ukcu.ordinal_position = kcu.position_in_unique_constraint WHERE kcu.table_schema = ` + placeholder + ` AND kcu.position_in_unique_constraint IS NOT NULL ORDER BY kcu.constraint_name, kcu.ordinal_position`
+	}
+	rows, err := database.QueryContext(ctx, statement, sourceName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	foreignKeys := make([]verificationForeignKey, 0)
+	for rows.Next() {
+		var name, tableName, column, referencedNamespace, referencedTable, referencedColumn, updateRule, deleteRule string
+		var position int
+		if err := rows.Scan(&name, &tableName, &column, &position, &referencedNamespace, &referencedTable, &referencedColumn, &updateRule, &deleteRule); err != nil {
+			return nil, err
+		}
+		if len(foreignKeys) == 0 || foreignKeys[len(foreignKeys)-1].name != name || foreignKeys[len(foreignKeys)-1].tableName != tableName {
+			foreignKeys = append(foreignKeys, verificationForeignKey{name: name, tableName: tableName, referencedNamespace: referencedNamespace, referencedTable: referencedTable, updateRule: updateRule, deleteRule: deleteRule})
+		}
+		last := &foreignKeys[len(foreignKeys)-1]
+		last.columns = append(last.columns, column)
+		last.referencedColumn = append(last.referencedColumn, referencedColumn)
+	}
+
+	return foreignKeys, rows.Err()
+}
+
+// 外部namespace参照外部キー判定
+func hasExternalVerificationForeignKey(foreignKeys []verificationForeignKey, sourceName string) bool {
+	for _, foreignKey := range foreignKeys {
+		if foreignKey.referencedNamespace != sourceName {
+			return true
+		}
+	}
+
+	return false
+}
+
+// 検証外部キー追加
+func addVerificationForeignKeys(ctx context.Context, database *sql.DB, dbType domain.DBType, workspaceName string, foreignKeys []verificationForeignKey) error {
+	for _, foreignKey := range foreignKeys {
+		statement := "ALTER TABLE " + quoteVerificationIdentifier(dbType, workspaceName) + "." + quoteVerificationIdentifier(dbType, foreignKey.tableName) + " ADD CONSTRAINT " + quoteVerificationIdentifier(dbType, foreignKey.name) + " FOREIGN KEY (" + quoteVerificationIdentifiers(dbType, foreignKey.columns) + ") REFERENCES " + quoteVerificationIdentifier(dbType, workspaceName) + "." + quoteVerificationIdentifier(dbType, foreignKey.referencedTable) + " (" + quoteVerificationIdentifiers(dbType, foreignKey.referencedColumn) + ") ON UPDATE " + foreignKey.updateRule + " ON DELETE " + foreignKey.deleteRule //nolint:gosec // 識別子とルールはDBメタデータ由来。
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// 識別子列引用
+func quoteVerificationIdentifiers(dbType domain.DBType, identifiers []string) string {
+	quoted := make([]string, 0, len(identifiers))
+	for _, identifier := range identifiers {
+		quoted = append(quoted, quoteVerificationIdentifier(dbType, identifier))
+	}
+
+	return strings.Join(quoted, ", ")
+}
+
+type postgresVerificationSequence struct {
+	name      string
+	dataType  string
+	start     string
+	minimum   string
+	maximum   string
+	increment string
+	cycle     bool
+	cache     string
+}
+
+type postgresVerificationSequenceDefault struct {
+	tableName    string
+	columnName   string
+	sequenceName string
+}
+
+// PostgreSQL検証sequence取得
+func postgresVerificationSequences(ctx context.Context, database *sql.DB, sourceName string) ([]postgresVerificationSequence, error) {
+	rows, err := database.QueryContext(ctx, `SELECT s.sequencename, s.data_type, s.start_value::text, s.min_value::text, s.max_value::text, s.increment_by::text, s.cycle, s.cache_size::text FROM pg_sequences s WHERE s.schemaname = $1 AND NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_class t ON t.oid = d.refobjid JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid WHERE d.objid = to_regclass(format('%I.%I', s.schemaname, s.sequencename)) AND a.attidentity <> '') ORDER BY s.sequencename`, sourceName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	sequences := make([]postgresVerificationSequence, 0)
+	for rows.Next() {
+		var sequence postgresVerificationSequence
+		if err := rows.Scan(&sequence.name, &sequence.dataType, &sequence.start, &sequence.minimum, &sequence.maximum, &sequence.increment, &sequence.cycle, &sequence.cache); err != nil {
+			return nil, err
+		}
+		sequences = append(sequences, sequence)
+	}
+
+	return sequences, rows.Err()
+}
+
+// PostgreSQL sequence既定値複製
+func copyPostgresSequenceDefaults(ctx context.Context, database *sql.DB, sourceName, workspaceName string) error {
+	defaults, err := postgresVerificationSequenceDefaults(ctx, database, sourceName)
+	if err != nil {
+		return err
+	}
+
+	for _, sequenceDefault := range defaults {
+		sequenceReference := quoteVerificationIdentifier(domain.DBTypePostgres, workspaceName) + "." + quoteVerificationIdentifier(domain.DBTypePostgres, sequenceDefault.sequenceName)
+		statement := "ALTER TABLE " + quoteVerificationIdentifier(domain.DBTypePostgres, workspaceName) + "." + quoteVerificationIdentifier(domain.DBTypePostgres, sequenceDefault.tableName) + " ALTER COLUMN " + quoteVerificationIdentifier(domain.DBTypePostgres, sequenceDefault.columnName) + " SET DEFAULT nextval('" + quoteVerificationString(sequenceReference) + "'::regclass)" //nolint:gosec // テーブル・列・sequence名はDBカタログ由来。
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// PostgreSQL sequence既定値取得
+func postgresVerificationSequenceDefaults(ctx context.Context, database *sql.DB, sourceName string) ([]postgresVerificationSequenceDefault, error) {
+	rows, err := database.QueryContext(ctx, `SELECT table_class.relname, attribute.attname, sequence_class.relname FROM pg_attrdef attribute_default JOIN pg_class table_class ON table_class.oid = attribute_default.adrelid JOIN pg_namespace table_namespace ON table_namespace.oid = table_class.relnamespace JOIN pg_attribute attribute ON attribute.attrelid = table_class.oid AND attribute.attnum = attribute_default.adnum JOIN pg_depend default_dependency ON default_dependency.classid = 'pg_attrdef'::regclass AND default_dependency.objid = attribute_default.oid AND default_dependency.refclassid = 'pg_class'::regclass JOIN pg_class sequence_class ON sequence_class.oid = default_dependency.refobjid AND sequence_class.relkind = 'S' JOIN pg_namespace sequence_namespace ON sequence_namespace.oid = sequence_class.relnamespace WHERE table_namespace.nspname = $1 AND sequence_namespace.nspname = $1 ORDER BY table_class.relname, attribute.attnum`, sourceName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	defaults := make([]postgresVerificationSequenceDefault, 0)
+	for rows.Next() {
+		var sequenceDefault postgresVerificationSequenceDefault
+		if err := rows.Scan(&sequenceDefault.tableName, &sequenceDefault.columnName, &sequenceDefault.sequenceName); err != nil {
+			return nil, err
+		}
+		defaults = append(defaults, sequenceDefault)
+	}
+
+	return defaults, rows.Err()
 }
 
 // 外部検証先削除
@@ -98,11 +401,7 @@ func (r *VerificationWorkspaceRepository) DeleteWorkspace(ctx context.Context, p
 	}
 	defer database.Close()
 
-	statement := "DROP DATABASE IF EXISTS " + quoteVerificationIdentifier(profile.DBType, workspaceName) //nolint:gosec // workspaceNameは内部生成した英数字とアンダースコアだけに検証済み。
-	if profile.DBType == domain.DBTypePostgres {
-		statement = "DROP SCHEMA IF EXISTS " + quoteVerificationIdentifier(profile.DBType, workspaceName) + " CASCADE"
-	}
-	if _, err := database.ExecContext(ctx, statement); err != nil {
+	if err := deleteVerificationNamespace(ctx, database, profile.DBType, workspaceName); err != nil {
 		return errors.New("delete verification workspace")
 	}
 
@@ -119,10 +418,15 @@ func isVerificationWorkspaceHost(host string) bool {
 // 検証先識別子引用
 func quoteVerificationIdentifier(dbType domain.DBType, identifier string) string {
 	if dbType == domain.DBTypeMySQL {
-		return "`" + identifier + "`"
+		return "`" + strings.ReplaceAll(identifier, "`", "``") + "`"
 	}
 
-	return `"` + identifier + `"`
+	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
+}
+
+// SQL文字列引用
+func quoteVerificationString(value string) string {
+	return strings.ReplaceAll(value, "'", "''")
 }
 
 // SQLite検証シナリオリポジトリ
