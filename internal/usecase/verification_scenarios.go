@@ -303,8 +303,23 @@ func (u *VerificationScenarioUseCase) EnterVerificationWorkspace(ctx context.Con
 	return name, nil
 }
 
+// 検証実行開始受付
+func (u *VerificationScenarioUseCase) StartVerificationRun(ctx context.Context, scenarioID string) (string, error) {
+	runID := uuid.NewString()
+	if err := u.prepareVerificationRun(ctx, scenarioID, runID, true); err != nil {
+		return "", err
+	}
+
+	return runID, nil
+}
+
 // 検証実行状態作成
 func (u *VerificationScenarioUseCase) PrepareVerificationRun(ctx context.Context, scenarioID, runID string) error {
+	return u.prepareVerificationRun(ctx, scenarioID, runID, false)
+}
+
+// 検証実行状態作成処理
+func (u *VerificationScenarioUseCase) prepareVerificationRun(ctx context.Context, scenarioID, runID string, requireCurrentWorkspace bool) error {
 	profiles, activeID, err := u.profiles.LoadProfiles()
 	if err != nil {
 		return err
@@ -326,12 +341,24 @@ func (u *VerificationScenarioUseCase) PrepareVerificationRun(ctx context.Context
 	if !found {
 		return apperr.New(apperr.CodeScenarioNotFound)
 	}
-	workspaceState, _, workspaceFound, err := states.GetVerificationWorkspace(ctx, *activeID, scenarioID)
+	if requireCurrentWorkspace {
+		currentScenarioID, currentFound, err := states.GetCurrentVerificationWorkspace(ctx, *activeID)
+		if err != nil {
+			return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+		}
+		if !currentFound || currentScenarioID != scenarioID {
+			return apperr.New(apperr.CodeScenarioBusy)
+		}
+	}
+	workspaceState, workspaceName, workspaceFound, err := states.GetVerificationWorkspace(ctx, *activeID, scenarioID)
 	if err != nil {
 		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
 	if !workspaceFound || workspaceState != "test" {
 		return apperr.New(apperr.CodeScenarioBusy)
+	}
+	if requireCurrentWorkspace && workspaceName != verificationWorkspaceName(*activeID, scenarioID) {
+		return apperr.New(apperr.CodeVerificationNamespaceFailed)
 	}
 	_, _, runFound, err := states.GetVerificationRun(ctx, *activeID, runID)
 	if err != nil {
@@ -348,6 +375,10 @@ func (u *VerificationScenarioUseCase) PrepareVerificationRun(ctx context.Context
 		return apperr.New(apperr.CodeScenarioBusy)
 	}
 	if err := states.CreateVerificationRun(ctx, *activeID, scenarioID, runID); err != nil {
+		if errors.Is(err, apperr.ErrVerificationRunAlreadyActive) {
+			return apperr.New(apperr.CodeScenarioBusy)
+		}
+
 		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
 

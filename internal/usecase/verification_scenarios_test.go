@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/yukihito-jokyu/DB-checker/internal/domain"
 	apperr "github.com/yukihito-jokyu/DB-checker/internal/errors"
 	"github.com/yukihito-jokyu/DB-checker/internal/repository"
@@ -21,6 +23,34 @@ type verificationScenarioProfilesStub struct {
 	credentialErr   error
 	schema          domain.Schema
 	schemaErr       error
+}
+
+type synchronizedVerificationRunRepository struct {
+	*repository.SQLiteVerificationScenarioRepository
+	busyChecked chan struct{}
+	releaseBusy chan struct{}
+	createMu    sync.Mutex
+}
+
+// 並行時の実行使用中判定
+func (r *synchronizedVerificationRunRepository) IsVerificationRunBusy(ctx context.Context, profileID, scenarioID string) (bool, error) {
+	busy, err := r.SQLiteVerificationScenarioRepository.IsVerificationRunBusy(ctx, profileID, scenarioID)
+	if err != nil || busy {
+		return busy, err
+	}
+
+	r.busyChecked <- struct{}{}
+	<-r.releaseBusy
+
+	return false, nil
+}
+
+// 並行時の実行状態作成
+func (r *synchronizedVerificationRunRepository) CreateVerificationRun(ctx context.Context, profileID, scenarioID, runID string) error {
+	r.createMu.Lock()
+	defer r.createMu.Unlock()
+
+	return r.SQLiteVerificationScenarioRepository.CreateVerificationRun(ctx, profileID, scenarioID, runID)
 }
 
 type verificationScenarioRepositoryStub struct {
@@ -64,6 +94,7 @@ type verificationScenarioRepositoryStub struct {
 	runBusyErr             error
 	createRunErr           error
 	createRunCalls         int
+	createdRunID           string
 	runScenarioID          string
 	runState               string
 	runFound               bool
@@ -201,9 +232,10 @@ func (s *verificationScenarioRepositoryStub) DeleteCurrentVerificationWorkspace(
 }
 
 // 実行状態作成再現
-func (s *verificationScenarioRepositoryStub) CreateVerificationRun(_ context.Context, _ string, scenarioID, _ string) error {
+func (s *verificationScenarioRepositoryStub) CreateVerificationRun(_ context.Context, _ string, scenarioID, runID string) error {
 	s.createRunCalls++
 	s.runScenarioID = scenarioID
+	s.createdRunID = runID
 
 	return s.createRunErr
 }
@@ -2648,6 +2680,259 @@ func TestVerificationScenarioUseCaseEnterVerificationWorkspaceBoundaries(t *test
 				t.Errorf("saved states = %#v, want %#v", repository.savedWorkspaceStates, tt.wantStates)
 			}
 		})
+	}
+}
+
+// 検証実行開始受付ユースケース検証
+func TestVerificationScenarioUseCaseStartVerificationRun(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "127.0.0.1", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	tests := []struct {
+		name       string
+		repository verificationScenarioRepositoryStub
+		scenarioID string
+		wantCode   apperr.Code
+		wantCalls  int
+	}{
+		{
+			name: "現在ワークスペース取得失敗を分類する",
+			repository: verificationScenarioRepositoryStub{
+				found:      true,
+				currentErr: errors.New("sqlite failed"),
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "現在ワークスペース未選択を拒否する",
+			repository: verificationScenarioRepositoryStub{
+				found: true,
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioBusy,
+		},
+		{
+			name: "別シナリオの現在ワークスペースを拒否する",
+			repository: verificationScenarioRepositoryStub{
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: "scenario-2",
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioBusy,
+		},
+		{
+			name: "test以外のワークスペースを拒否する",
+			repository: verificationScenarioRepositoryStub{
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: "scenario-1",
+				workspaceFound:    true,
+				workspaceState:    "inactive",
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioBusy,
+		},
+		{
+			name: "導出名と異なるtestワークスペースを拒否する",
+			repository: verificationScenarioRepositoryStub{
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: "scenario-1",
+				workspaceFound:    true,
+				workspaceState:    "test",
+				workspaceName:     "other_namespace",
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeVerificationNamespaceFailed,
+		},
+		{
+			name: "実行中runを拒否する",
+			repository: verificationScenarioRepositoryStub{
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: "scenario-1",
+				workspaceFound:    true,
+				workspaceState:    "test",
+				workspaceName:     verificationWorkspaceName(profile.ID, "scenario-1"),
+				runBusy:           true,
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioBusy,
+		},
+		{
+			name: "実行中runの一意制約競合を使用中へ分類する",
+			repository: verificationScenarioRepositoryStub{
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: "scenario-1",
+				workspaceFound:    true,
+				workspaceState:    "test",
+				workspaceName:     verificationWorkspaceName(profile.ID, "scenario-1"),
+				createRunErr:      apperr.ErrVerificationRunAlreadyActive,
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioBusy,
+			wantCalls:  1,
+		},
+		{
+			name: "実行状態保存失敗を保存失敗へ分類する",
+			repository: verificationScenarioRepositoryStub{
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: "scenario-1",
+				workspaceFound:    true,
+				workspaceState:    "test",
+				workspaceName:     verificationWorkspaceName(profile.ID, "scenario-1"),
+				createRunErr:      errors.New("sqlite write failed"),
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioStoreFailed,
+			wantCalls:  1,
+		},
+		{
+			name: "新規UUIDのprepared runを作成する",
+			repository: verificationScenarioRepositoryStub{
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: "scenario-1",
+				workspaceFound:    true,
+				workspaceState:    "test",
+				workspaceName:     verificationWorkspaceName(profile.ID, "scenario-1"),
+			},
+			scenarioID: "scenario-1",
+			wantCalls:  1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := tt.repository
+			useCase := NewVerificationScenarioUseCase(
+				verificationScenarioProfilesStub{
+					profiles: []domain.Profile{profile},
+					activeID: stringPointer(profile.ID),
+				},
+				&repository,
+			)
+
+			runID, err := useCase.StartVerificationRun(context.Background(), tt.scenarioID)
+			if tt.wantCode != "" {
+				if !apperr.IsCode(err, tt.wantCode) {
+					t.Errorf("StartVerificationRun() error = %v, want code %q", err, tt.wantCode)
+				}
+				if runID != "" {
+					t.Errorf("StartVerificationRun() runID = %q, want empty", runID)
+				}
+			} else if err != nil {
+				t.Fatalf("StartVerificationRun() error = %v", err)
+			}
+			if repository.createRunCalls != tt.wantCalls {
+				t.Errorf("CreateVerificationRun() calls = %d, want %d", repository.createRunCalls, tt.wantCalls)
+			}
+			if tt.wantCode != "" || tt.wantCalls == 0 {
+				return
+			}
+			if _, err := uuid.Parse(runID); err != nil {
+				t.Errorf("StartVerificationRun() runID = %q, want UUID: %v", runID, err)
+			}
+			if repository.createdRunID != runID {
+				t.Errorf("CreateVerificationRun() runID = %q, want %q", repository.createdRunID, runID)
+			}
+		})
+	}
+}
+
+// 並行開始時の実行中run一意性検証
+func TestVerificationScenarioUseCaseStartVerificationRunConcurrent(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "127.0.0.1", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	scenario, err := domain.NewVerificationScenario("scenario-1", "検証", "orders", []byte(`{"id":{"kind":"sequence"}}`), nil, time.Now(), time.Now())
+	if err != nil {
+		t.Fatalf("NewVerificationScenario() error = %v", err)
+	}
+	stateRepository := repository.NewSQLiteVerificationScenarioRepository(t.TempDir())
+	ctx := context.Background()
+	if err := stateRepository.Initialize(ctx); err != nil {
+		t.Fatalf("Initialize() error = %v", err)
+	}
+	if err := stateRepository.CreateVerificationScenario(ctx, profile.ID, scenario); err != nil {
+		t.Fatalf("CreateVerificationScenario() error = %v", err)
+	}
+	workspaceName := verificationWorkspaceName(profile.ID, scenario.ID)
+	if err := stateRepository.SaveVerificationWorkspace(ctx, profile.ID, scenario.ID, workspaceName, "test"); err != nil {
+		t.Fatalf("SaveVerificationWorkspace() error = %v", err)
+	}
+	if err := stateRepository.SaveCurrentVerificationWorkspace(ctx, profile.ID, scenario.ID); err != nil {
+		t.Fatalf("SaveCurrentVerificationWorkspace() error = %v", err)
+	}
+	concurrentRepository := &synchronizedVerificationRunRepository{
+		SQLiteVerificationScenarioRepository: stateRepository,
+		busyChecked:                          make(chan struct{}, 2),
+		releaseBusy:                          make(chan struct{}),
+	}
+	useCase := NewVerificationScenarioUseCase(verificationScenarioProfilesStub{
+		profiles: []domain.Profile{profile},
+		activeID: stringPointer(profile.ID),
+	}, concurrentRepository)
+	results := make(chan error, 2)
+	runIDs := make(chan string, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			runID, startErr := useCase.StartVerificationRun(ctx, scenario.ID)
+			runIDs <- runID
+			results <- startErr
+		}()
+	}
+	close(start)
+	for range 2 {
+		<-concurrentRepository.busyChecked
+	}
+	close(concurrentRepository.releaseBusy)
+
+	succeeded := 0
+	busy := 0
+	for range 2 {
+		err := <-results
+		if err == nil {
+			succeeded++
+
+			continue
+		}
+		if apperr.IsCode(err, apperr.CodeScenarioBusy) {
+			busy++
+
+			continue
+		}
+		t.Errorf("StartVerificationRun() error = %v, want nil or code %q", err, apperr.CodeScenarioBusy)
+	}
+	if succeeded != 1 {
+		t.Errorf("successful starts = %d, want 1", succeeded)
+	}
+	if busy != 1 {
+		t.Errorf("busy starts = %d, want 1", busy)
+	}
+	for range 2 {
+		runID := <-runIDs
+		if runID == "" {
+			continue
+		}
+		if _, err := uuid.Parse(runID); err != nil {
+			t.Errorf("StartVerificationRun() runID = %q, want UUID: %v", runID, err)
+		}
+	}
+	_, _, found, err := stateRepository.GetActiveVerificationRun(ctx, profile.ID, scenario.ID)
+	if err != nil {
+		t.Fatalf("GetActiveVerificationRun() error = %v", err)
+	}
+	if !found {
+		t.Error("GetActiveVerificationRun() found = false, want true")
 	}
 }
 

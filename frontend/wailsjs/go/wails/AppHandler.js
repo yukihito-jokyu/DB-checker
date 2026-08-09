@@ -102,6 +102,10 @@ export function SaveFlowState(arg1) {
   return window['go']['wails']['AppHandler']['SaveFlowState'](arg1);
 }
 
+export function StartVerificationRun(arg1) {
+  return window['go']['wails']['AppHandler']['StartVerificationRun'](arg1);
+}
+
 export function UpdateTableCell(arg1) {
   return window['go']['wails']['AppHandler']['UpdateTableCell'](arg1);
 }

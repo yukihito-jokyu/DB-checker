@@ -546,6 +546,108 @@ func (s verificationScenarioHandlerWorkspaceStub) DeleteWorkspace(context.Contex
 	return s.deleteErr
 }
 
+// 検証実行開始受付ハンドラー検証
+func TestAppHandlerStartVerificationRun(t *testing.T) {
+	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
+	tests := []struct {
+		name       string
+		useCaseNil bool
+		repository verificationScenarioHandlerRepositoryStub
+		scenarioID string
+		wantCode   apperr.Code
+		sensitive  string
+	}{
+		{
+			name:       "未注入ユースケースを安全な失敗で返す",
+			useCaseNil: true,
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name:       "空のシナリオIDを安全な失敗で返す",
+			scenarioID: "",
+			wantCode:   apperr.CodeValidationFailed,
+		},
+		{
+			name: "testモード外を安全な失敗で返す",
+			repository: verificationScenarioHandlerRepositoryStub{
+				found: true,
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioBusy,
+		},
+		{
+			name: "現在ワークスペース取得失敗で機密情報を返さない",
+			repository: verificationScenarioHandlerRepositoryStub{
+				found:      true,
+				currentErr: errors.New("super-secret dsn=mysql://user:password@example.test/app"),
+			},
+			scenarioID: "scenario-1",
+			wantCode:   apperr.CodeScenarioStoreFailed,
+			sensitive:  "super-secret",
+		},
+		{
+			name: "runIDを即時返却する",
+			repository: verificationScenarioHandlerRepositoryStub{
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: "scenario-1",
+				workspaceFound:    true,
+				workspaceState:    "test",
+				workspaceName:     "db_checker_v_779652abb5a9870348734e110b77a35b34146f2a4ad409e4",
+			},
+			scenarioID: "scenario-1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var scenarioUseCase *usecase.VerificationScenarioUseCase
+			if !tt.useCaseNil {
+				scenarioUseCase = usecase.NewVerificationScenarioUseCase(
+					verificationScenarioHandlerProfilesStub{
+						profiles: []domain.Profile{profile},
+						activeID: stringPointer(profile.ID),
+					},
+					tt.repository,
+				)
+			}
+			var output bytes.Buffer
+			handler := NewAppHandler(applogger.NewWithWriter(&output, slog.LevelDebug), config.NewStore(t.TempDir()), nil, scenarioUseCase)
+
+			got := handler.StartVerificationRun(tt.scenarioID)
+			if tt.wantCode != "" {
+				if got.Data != nil {
+					t.Errorf("StartVerificationRun() Data = %#v, want nil", got.Data)
+				}
+				if got.Error == nil {
+					t.Fatal("StartVerificationRun() Error = nil, want error response")
+				}
+				if got.Error.Code != string(tt.wantCode) {
+					t.Errorf("Error.Code = %q, want %q", got.Error.Code, tt.wantCode)
+				}
+				if tt.sensitive != "" && bytes.Contains([]byte(got.Error.Message), []byte(tt.sensitive)) {
+					t.Errorf("Error.Message = %q, must not contain sensitive detail", got.Error.Message)
+				}
+				if tt.sensitive != "" && bytes.Contains(output.Bytes(), []byte(tt.sensitive)) {
+					t.Errorf("log = %q, must not contain sensitive detail", output.String())
+				}
+
+				return
+			}
+			if got.Error != nil {
+				t.Fatalf("StartVerificationRun() Error = %#v, want nil", got.Error)
+			}
+			if got.Data == nil {
+				t.Fatal("StartVerificationRun() Data = nil, want run ID response")
+			}
+			if got.Data.RunID == "" {
+				t.Error("StartVerificationRun() Data.RunID = empty, want generated run ID")
+			}
+		})
+	}
+}
+
 // シナリオ作成ハンドラー応答検証
 func TestAppHandlerCreateVerificationScenario(t *testing.T) {
 	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)

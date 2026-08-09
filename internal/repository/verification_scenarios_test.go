@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yukihito-jokyu/DB-checker/internal/domain"
+	apperr "github.com/yukihito-jokyu/DB-checker/internal/errors"
 )
 
 const verificationScenarioTestDriverName = "verification-scenario-test"
@@ -1987,11 +1988,22 @@ func TestSQLiteVerificationScenarioRepositoryGetActiveVerificationRun(t *testing
 	if _, err := repository.UpdateVerificationRunState(ctx, "profile-1", "run-running", "running"); err != nil {
 		t.Fatalf("UpdateVerificationRunState() error = %v", err)
 	}
-	if err := repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-duplicate"); err == nil {
+	err = repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-duplicate")
+	if err == nil {
 		t.Fatal("CreateVerificationRun() duplicate error = nil, want non-nil")
+	}
+	if !errors.Is(err, apperr.ErrVerificationRunAlreadyActive) {
+		t.Errorf("CreateVerificationRun() duplicate error = %v, want active run constraint error", err)
 	}
 	if _, err := repository.UpdateVerificationRunState(ctx, "profile-1", "run-running", "succeeded"); err != nil {
 		t.Fatalf("UpdateVerificationRunState() second completion error = %v", err)
+	}
+	err = repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-running")
+	if err == nil {
+		t.Fatal("CreateVerificationRun() duplicate ID error = nil, want non-nil")
+	}
+	if errors.Is(err, apperr.ErrVerificationRunAlreadyActive) {
+		t.Errorf("CreateVerificationRun() duplicate ID error = %v, want non-active run error", err)
 	}
 	_, _, found, err = repository.GetActiveVerificationRun(ctx, "profile-1", "scenario-1")
 	if err != nil {
@@ -1999,6 +2011,14 @@ func TestSQLiteVerificationScenarioRepositoryGetActiveVerificationRun(t *testing
 	}
 	if found {
 		t.Error("GetActiveVerificationRun() found = true after completion, want false")
+	}
+}
+
+// 実行中run一意制約以外の判定検証
+func TestIsActiveVerificationRunConstraintError(t *testing.T) {
+	// 単一の非SQLiteエラーだけを確認するため、テーブル駆動にしない。
+	if got := isActiveVerificationRunConstraintError(errors.New("write failed")); got {
+		t.Error("isActiveVerificationRunConstraintError() = true, want false")
 	}
 }
 

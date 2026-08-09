@@ -990,6 +990,50 @@ export namespace wails {
 		    return a;
 		}
 	}
+	export class StartVerificationRunResponse {
+	    runId: string;
+
+	    static createFrom(source: any = {}) {
+	        return new StartVerificationRunResponse(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.runId = source["runId"];
+	    }
+	}
+	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_StartVerificationRunResponse_ {
+	    data?: StartVerificationRunResponse;
+	    error?: ErrorResponse;
+
+	    static createFrom(source: any = {}) {
+	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_StartVerificationRunResponse_(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.data = this.convertValues(source["data"], StartVerificationRunResponse);
+	        this.error = this.convertValues(source["error"], ErrorResponse);
+	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class StatusResponse {
 	    name: string;
 	    ready: boolean;
@@ -1677,6 +1721,7 @@ export namespace wails {
 		    return a;
 		}
 	}
+
 
 
 

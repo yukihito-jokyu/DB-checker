@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/yukihito-jokyu/DB-checker/internal/domain"
-	_ "modernc.org/sqlite"
+	apperr "github.com/yukihito-jokyu/DB-checker/internal/errors"
+	"modernc.org/sqlite"
+	"modernc.org/sqlite/lib"
 )
 
 const verificationScenarioDatabaseName = "verification.sqlite3"
@@ -726,10 +728,24 @@ func (r *SQLiteVerificationScenarioRepository) CreateVerificationRun(ctx context
 	}
 	defer database.Close()
 	if _, err := database.ExecContext(ctx, `INSERT INTO verification_runs (id, profile_id, scenario_id, state) VALUES (?, ?, ?, 'prepared')`, runID, profileID, scenarioID); err != nil {
+		if isActiveVerificationRunConstraintError(err) {
+			return fmt.Errorf("insert verification run: %w", apperr.ErrVerificationRunAlreadyActive)
+		}
+
 		return fmt.Errorf("insert verification run: %w", err)
 	}
 
 	return nil
+}
+
+// 実行中run一意制約違反判定
+func isActiveVerificationRunConstraintError(err error) bool {
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) || sqliteErr.Code() != sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		return false
+	}
+
+	return strings.Contains(sqliteErr.Error(), "verification_runs.profile_id, verification_runs.scenario_id")
 }
 
 // 検証実行状態取得

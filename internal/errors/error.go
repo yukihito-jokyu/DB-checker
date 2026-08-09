@@ -2,6 +2,9 @@ package apperr
 
 import stderrors "errors"
 
+// ErrVerificationRunAlreadyActive は実行中runの一意制約競合を示す。
+var ErrVerificationRunAlreadyActive = stderrors.New("verification run is already active")
+
 type Error struct {
 	Code    Code
 	Message message
