@@ -232,6 +232,24 @@ func (h *AppHandler) StartVerificationRun(scenarioID string) Response[StartVerif
 	return OK(StartVerificationRunResponse{RunID: runID})
 }
 
+// 検証実行中断受付
+func (h *AppHandler) CancelVerificationRun(runID string) Response[CancelVerificationRunResponse] {
+	h.logger.Info(context.Background(), "verification run cancel requested", slog.String("operation", "verification_run_cancel"))
+	if h.verificationScenarios == nil {
+		err := apperr.New(apperr.CodeScenarioStoreFailed)
+		h.logFailureWithCode("verification run cancel failed", "verification_run_cancel", err)
+
+		return Fail[CancelVerificationRunResponse](err)
+	}
+	if err := h.verificationScenarios.CancelVerificationRun(context.Background(), runID); err != nil {
+		h.logFailureWithCode("verification run cancel failed", "verification_run_cancel", err)
+
+		return Fail[CancelVerificationRunResponse](err)
+	}
+
+	return OK(CancelVerificationRunResponse{RunID: runID, State: "canceling"})
+}
+
 // 検証実行状態更新
 func (h *AppHandler) UpdateVerificationRunState(request UpdateVerificationRunStateRequest) Response[struct{}] {
 	h.logger.Info(context.Background(), "verification run state update requested", slog.String("operation", "verification_run_state_update"))

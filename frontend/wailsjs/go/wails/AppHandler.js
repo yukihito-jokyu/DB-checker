@@ -6,6 +6,10 @@ export function ActivateConnectionProfile(arg1) {
   return window['go']['wails']['AppHandler']['ActivateConnectionProfile'](arg1);
 }
 
+export function CancelVerificationRun(arg1) {
+  return window['go']['wails']['AppHandler']['CancelVerificationRun'](arg1);
+}
+
 export function CheckProfiles() {
   return window['go']['wails']['AppHandler']['CheckProfiles']();
 }

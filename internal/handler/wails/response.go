@@ -122,6 +122,11 @@ type StartVerificationRunResponse struct {
 	RunID string `json:"runId"`
 }
 
+type CancelVerificationRunResponse struct {
+	RunID string `json:"runId"`
+	State string `json:"state"`
+}
+
 type UpdateVerificationRunStateRequest struct {
 	RunID string `json:"runId"`
 	State string `json:"state"`

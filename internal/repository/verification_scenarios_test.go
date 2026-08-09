@@ -1550,6 +1550,32 @@ func TestSQLiteVerificationScenarioRepositoryVerificationStateSQLFailures(t *tes
 			want: "count updated verification runs",
 		},
 		{
+			name: "実行中断状態更新の実行失敗",
+			script: verificationScenarioDatabaseScript{
+				exec: verificationScenarioExecFailure,
+			},
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				_, err := repository.CancelVerificationRun(context.Background(), "profile-1", "run-1")
+
+				return err
+			},
+			want: "cancel verification run",
+		},
+		{
+			name: "実行中断状態更新の更新件数取得失敗",
+			script: verificationScenarioDatabaseScript{
+				exec: func(string) (driver.Result, error) {
+					return verificationScenarioTestResult{rowsAffectedErr: errors.New("rows affected failed")}, nil
+				},
+			},
+			call: func(repository *SQLiteVerificationScenarioRepository) error {
+				_, err := repository.CancelVerificationRun(context.Background(), "profile-1", "run-1")
+
+				return err
+			},
+			want: "count canceled verification runs",
+		},
+		{
 			name: "シナリオ使用中判定のクエリ失敗",
 			script: verificationScenarioDatabaseScript{
 				query: verificationScenarioQueryFailure,
@@ -2011,6 +2037,81 @@ func TestSQLiteVerificationScenarioRepositoryGetActiveVerificationRun(t *testing
 	}
 	if found {
 		t.Error("GetActiveVerificationRun() found = true after completion, want false")
+	}
+}
+
+// SQLite検証実行中断状態の条件付き更新検証
+func TestSQLiteVerificationScenarioRepositoryCancelVerificationRun(t *testing.T) {
+	tests := []struct {
+		name         string
+		initialState string
+		wantUpdated  bool
+		wantState    string
+	}{
+		{
+			name:        "preparedを中断受付へ更新する",
+			wantUpdated: true,
+			wantState:   "canceling",
+		},
+		{
+			name:         "runningを中断受付へ更新する",
+			initialState: "running",
+			wantUpdated:  true,
+			wantState:    "canceling",
+		},
+		{
+			name:         "完了状態を中断受付で上書きしない",
+			initialState: "succeeded",
+			wantState:    "succeeded",
+		},
+		{
+			name:         "失敗状態を中断受付で上書きしない",
+			initialState: "failed",
+			wantState:    "failed",
+		},
+		{
+			name:         "中断済み状態を中断受付で上書きしない",
+			initialState: "canceled",
+			wantState:    "canceled",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := newInitializedVerificationScenarioRepository(t)
+			ctx := context.Background()
+			if err := repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-1"); err != nil {
+				t.Fatalf("CreateVerificationRun() error = %v", err)
+			}
+			if tt.initialState != "" {
+				updated, err := repository.UpdateVerificationRunState(ctx, "profile-1", "run-1", tt.initialState)
+				if err != nil {
+					t.Fatalf("UpdateVerificationRunState() error = %v", err)
+				}
+				if !updated {
+					t.Fatal("UpdateVerificationRunState() updated = false, want true")
+				}
+			}
+
+			gotUpdated, err := repository.CancelVerificationRun(ctx, "profile-1", "run-1")
+			if err != nil {
+				t.Fatalf("CancelVerificationRun() error = %v", err)
+			}
+			if gotUpdated != tt.wantUpdated {
+				t.Errorf("CancelVerificationRun() updated = %v, want %v", gotUpdated, tt.wantUpdated)
+			}
+
+			_, gotState, found, err := repository.GetVerificationRun(ctx, "profile-1", "run-1")
+			if err != nil {
+				t.Fatalf("GetVerificationRun() error = %v", err)
+			}
+			if !found {
+				t.Fatal("GetVerificationRun() found = false, want true")
+			}
+			if gotState != tt.wantState {
+				t.Errorf("GetVerificationRun() state = %q, want %q", gotState, tt.wantState)
+			}
+		})
 	}
 }
 

@@ -102,6 +102,9 @@ type verificationScenarioRepositoryStub struct {
 	updateRunFound         bool
 	updateRunErr           error
 	updateRunCalls         int
+	cancelRunFound         bool
+	cancelRunErr           error
+	cancelRunCalls         int
 	workspaces             map[string]verificationWorkspaceState
 }
 
@@ -255,6 +258,13 @@ func (s *verificationScenarioRepositoryStub) UpdateVerificationRunState(context.
 	s.updateRunCalls++
 
 	return s.updateRunFound, s.updateRunErr
+}
+
+// 実行中断状態更新再現
+func (s *verificationScenarioRepositoryStub) CancelVerificationRun(context.Context, string, string) (bool, error) {
+	s.cancelRunCalls++
+
+	return s.cancelRunFound, s.cancelRunErr
 }
 
 // シナリオ使用中判定再現
@@ -3336,6 +3346,174 @@ func TestVerificationScenarioUseCaseUpdateVerificationRunState(t *testing.T) {
 			}
 			if repository.updateRunCalls != tt.wantCalls {
 				t.Errorf("UpdateVerificationRunState() calls = %d, want %d", repository.updateRunCalls, tt.wantCalls)
+			}
+		})
+	}
+}
+
+// 検証実行中断受付ユースケース検証
+func TestVerificationScenarioUseCaseCancelVerificationRun(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "127.0.0.1", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	tests := []struct {
+		name          string
+		repository    verificationScenarioRepositoryStub
+		profilesErr   error
+		activeID      *string
+		withoutStates bool
+		runID         string
+		wantCode      apperr.Code
+		wantCalls     int
+	}{
+		{
+			name:        "プロファイル読込失敗を返す",
+			profilesErr: errors.New("profiles failed"),
+			runID:       "run-1",
+		},
+		{
+			name:     "アクティブプロファイルなしを安全な失敗で返す",
+			runID:    "run-1",
+			wantCode: apperr.CodeProfileNotFound,
+		},
+		{
+			name:          "状態リポジトリ未対応を安全な失敗で返す",
+			activeID:      stringPointer(profile.ID),
+			withoutStates: true,
+			runID:         "run-1",
+			wantCode:      apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "run取得失敗を安全な失敗で返す",
+			repository: verificationScenarioRepositoryStub{
+				runErr: errors.New("sqlite failed"),
+			},
+			activeID: stringPointer(profile.ID),
+			runID:    "run-1",
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name:     "runID未指定を安全な失敗で返す",
+			activeID: stringPointer(profile.ID),
+			wantCode: apperr.CodeScenarioNotFound,
+		},
+		{
+			name: "preparedを中断受付へ遷移する",
+			repository: verificationScenarioRepositoryStub{
+				runFound:       true,
+				runState:       "prepared",
+				cancelRunFound: true,
+			},
+			activeID:  stringPointer(profile.ID),
+			runID:     "run-1",
+			wantCalls: 1,
+		},
+		{
+			name: "runningを中断受付へ遷移する",
+			repository: verificationScenarioRepositoryStub{
+				runFound:       true,
+				runState:       "running",
+				cancelRunFound: true,
+			},
+			activeID:  stringPointer(profile.ID),
+			runID:     "run-1",
+			wantCalls: 1,
+		},
+		{
+			name: "cancelingは再受付しない",
+			repository: verificationScenarioRepositoryStub{
+				runFound: true,
+				runState: "canceling",
+			},
+			activeID: stringPointer(profile.ID),
+			runID:    "run-1",
+			wantCode: apperr.CodeValidationFailed,
+		},
+		{
+			name: "完了済みrunは再受付しない",
+			repository: verificationScenarioRepositoryStub{
+				runFound: true,
+				runState: "succeeded",
+			},
+			activeID: stringPointer(profile.ID),
+			runID:    "run-1",
+			wantCode: apperr.CodeValidationFailed,
+		},
+		{
+			name: "失敗済みrunは再受付しない",
+			repository: verificationScenarioRepositoryStub{
+				runFound: true,
+				runState: "failed",
+			},
+			activeID: stringPointer(profile.ID),
+			runID:    "run-1",
+			wantCode: apperr.CodeValidationFailed,
+		},
+		{
+			name: "中断済みrunは再受付しない",
+			repository: verificationScenarioRepositoryStub{
+				runFound: true,
+				runState: "canceled",
+			},
+			activeID: stringPointer(profile.ID),
+			runID:    "run-1",
+			wantCode: apperr.CodeValidationFailed,
+		},
+		{
+			name: "中断状態更新失敗を安全な失敗で返す",
+			repository: verificationScenarioRepositoryStub{
+				runFound:     true,
+				runState:     "running",
+				cancelRunErr: errors.New("sqlite failed"),
+			},
+			activeID:  stringPointer(profile.ID),
+			runID:     "run-1",
+			wantCode:  apperr.CodeScenarioStoreFailed,
+			wantCalls: 1,
+		},
+		{
+			name: "状態更新競合を安全な失敗で返す",
+			repository: verificationScenarioRepositoryStub{
+				runFound: true,
+				runState: "running",
+			},
+			activeID:  stringPointer(profile.ID),
+			runID:     "run-1",
+			wantCode:  apperr.CodeValidationFailed,
+			wantCalls: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := tt.repository
+			profiles := verificationScenarioProfilesStub{
+				profiles: []domain.Profile{profile},
+				activeID: tt.activeID,
+				err:      tt.profilesErr,
+			}
+			var useCase *VerificationScenarioUseCase
+			if tt.withoutStates {
+				useCase = NewVerificationScenarioUseCase(profiles, verificationScenarioRepositoryWithoutWorkspaceState{})
+			} else {
+				useCase = NewVerificationScenarioUseCase(profiles, &repository)
+			}
+
+			err := useCase.CancelVerificationRun(context.Background(), tt.runID)
+			if tt.wantCode != "" {
+				if !apperr.IsCode(err, tt.wantCode) {
+					t.Errorf("CancelVerificationRun() error = %v, want code %q", err, tt.wantCode)
+				}
+			} else if tt.profilesErr != nil {
+				if !errors.Is(err, tt.profilesErr) {
+					t.Errorf("CancelVerificationRun() error = %v, want wrapped %v", err, tt.profilesErr)
+				}
+			} else if err != nil {
+				t.Fatalf("CancelVerificationRun() error = %v", err)
+			}
+			if repository.cancelRunCalls != tt.wantCalls {
+				t.Errorf("CancelVerificationRun() calls = %d, want %d", repository.cancelRunCalls, tt.wantCalls)
 			}
 		})
 	}
