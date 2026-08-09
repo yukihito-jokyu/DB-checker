@@ -298,6 +298,31 @@ func (h *AppHandler) ListVerificationScenarios() Response[[]VerificationScenario
 	return OK(responses)
 }
 
+// 検証実行履歴一覧取得
+func (h *AppHandler) ListVerificationRuns(scenarioID string) Response[[]VerificationRunSummaryResponse] {
+	h.logger.Info(context.Background(), "verification runs requested", slog.String("operation", "verification_runs_list"))
+	if h.verificationScenarios == nil {
+		err := apperr.New(apperr.CodeScenarioStoreFailed)
+		h.logFailureWithCode("verification runs list failed", "verification_runs_list", err)
+
+		return Fail[[]VerificationRunSummaryResponse](err)
+	}
+
+	runs, err := h.verificationScenarios.ListVerificationRuns(context.Background(), scenarioID)
+	if err != nil {
+		h.logFailureWithCode("verification runs list failed", "verification_runs_list", err)
+
+		return Fail[[]VerificationRunSummaryResponse](err)
+	}
+
+	responses := make([]VerificationRunSummaryResponse, 0, len(runs))
+	for _, run := range runs {
+		responses = append(responses, VerificationRunSummaryResponse{RunID: run.RunID, State: run.State})
+	}
+
+	return OK(responses)
+}
+
 // 検証シナリオ詳細取得
 func (h *AppHandler) GetVerificationScenario(scenarioID string) Response[VerificationScenarioResponse] {
 	h.logger.Info(context.Background(), "verification scenario requested", slog.String("operation", "verification_scenario_get"))

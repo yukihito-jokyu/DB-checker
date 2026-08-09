@@ -29,9 +29,11 @@ type verificationScenarioHandlerProfilesStub struct {
 
 type verificationScenarioHandlerRepositoryStub struct {
 	scenarios              []domain.VerificationScenarioSummary
+	runs                   []domain.VerificationRunSummary
 	scenario               domain.VerificationScenario
 	found                  bool
 	err                    error
+	listRunsErr            error
 	createErr              error
 	createCalls            *int
 	updateCalls            *int
@@ -434,6 +436,11 @@ func (s verificationScenarioHandlerProfilesStub) InspectSchema(context.Context, 
 // シナリオ一覧取得再現
 func (s verificationScenarioHandlerRepositoryStub) ListVerificationScenarios(_ context.Context, _ string) ([]domain.VerificationScenarioSummary, error) {
 	return s.scenarios, s.err
+}
+
+// 検証実行履歴一覧取得再現
+func (s verificationScenarioHandlerRepositoryStub) ListVerificationRuns(context.Context, string, string) ([]domain.VerificationRunSummary, error) {
+	return s.runs, s.listRunsErr
 }
 
 // シナリオ詳細取得再現
@@ -1741,6 +1748,119 @@ func TestAppHandlerListVerificationScenarios(t *testing.T) {
 			}
 			if bytes.Contains(output.Bytes(), []byte("secret")) || bytes.Contains(output.Bytes(), []byte("verification.sqlite3")) {
 				t.Errorf("log = %q, must not contain sensitive details", output.String())
+			}
+		})
+	}
+}
+
+// 検証実行履歴ハンドラー応答検証
+func TestAppHandlerListVerificationRuns(t *testing.T) {
+	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
+	tests := []struct {
+		name       string
+		useCaseNil bool
+		repository verificationScenarioHandlerRepositoryStub
+		scenarioID string
+		wantData   []VerificationRunSummaryResponse
+		wantCode   apperr.Code
+	}{
+		{
+			name: "履歴DTOを返す",
+			repository: verificationScenarioHandlerRepositoryStub{
+				found: true,
+				runs: []domain.VerificationRunSummary{
+					{
+						RunID: "run-2",
+						State: "succeeded",
+					},
+					{
+						RunID: "run-1",
+						State: "canceled",
+					},
+				},
+			},
+			wantData: []VerificationRunSummaryResponse{
+				{
+					RunID: "run-2",
+					State: "succeeded",
+				},
+				{
+					RunID: "run-1",
+					State: "canceled",
+				},
+			},
+		},
+		{
+			name:       "未注入ユースケース",
+			useCaseNil: true,
+			wantCode:   apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "履歴取得障害を安全な失敗で返す",
+			repository: verificationScenarioHandlerRepositoryStub{
+				found:       true,
+				listRunsErr: errors.New("sqlite path=/private/super-secret"),
+			},
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "未発見シナリオを安全な失敗で返す",
+			repository: verificationScenarioHandlerRepositoryStub{
+				found: false,
+			},
+			scenarioID: "scenario-super-secret",
+			wantCode:   apperr.CodeScenarioNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			var scenarioUseCase *usecase.VerificationScenarioUseCase
+			if !tt.useCaseNil {
+				profiles := verificationScenarioHandlerProfilesStub{
+					profiles: []domain.Profile{profile},
+					activeID: stringPointer(profile.ID),
+				}
+				scenarioUseCase = usecase.NewVerificationScenarioUseCase(profiles, tt.repository)
+			}
+			handler := NewAppHandler(applogger.NewWithWriter(&output, slog.LevelDebug), config.NewStore(t.TempDir()), nil, scenarioUseCase)
+
+			scenarioID := tt.scenarioID
+			if scenarioID == "" {
+				scenarioID = "scenario-1"
+			}
+			got := handler.ListVerificationRuns(scenarioID)
+			if tt.wantCode == "" {
+				if got.Error != nil {
+					t.Fatalf("ListVerificationRuns() Error = %#v, want nil", got.Error)
+				}
+				if got.Data == nil {
+					t.Fatal("ListVerificationRuns() Data = nil, want non-nil")
+				}
+				if !reflect.DeepEqual(*got.Data, tt.wantData) {
+					t.Errorf("ListVerificationRuns() Data = %#v, want %#v", *got.Data, tt.wantData)
+				}
+
+				return
+			}
+			if got.Data != nil {
+				t.Errorf("ListVerificationRuns() Data = %#v, want nil", got.Data)
+			}
+			if got.Error == nil {
+				t.Fatal("ListVerificationRuns() Error = nil, want error response")
+			}
+			if got.Error.Code != string(tt.wantCode) {
+				t.Errorf("Error.Code = %q, want %q", got.Error.Code, tt.wantCode)
+			}
+			if got.Error.Message == "" {
+				t.Error("Error.Message = empty, want safe non-empty message")
+			}
+			if !bytes.Contains(output.Bytes(), []byte("code="+string(tt.wantCode))) {
+				t.Errorf("log = %q, want code=%s", output.String(), tt.wantCode)
+			}
+			if bytes.Contains([]byte(got.Error.Message), []byte("super-secret")) || bytes.Contains(output.Bytes(), []byte("super-secret")) {
+				t.Errorf("sensitive detail leaked: response=%q log=%q", got.Error.Message, output.String())
 			}
 		})
 	}
