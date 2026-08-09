@@ -42,12 +42,18 @@ type VerificationWorkspaceStateRepository interface {
 	SaveCurrentVerificationWorkspace(context.Context, string, string) error
 	DeleteCurrentVerificationWorkspace(context.Context, string, string) error
 	CreateVerificationRun(context.Context, string, string, string) error
-	GetVerificationRun(context.Context, string, string) (string, string, bool, error)
+	GetVerificationRunState(context.Context, string, string) (string, string, bool, error)
 	GetActiveVerificationRun(context.Context, string, string) (string, string, bool, error)
 	UpdateVerificationRunState(context.Context, string, string, string) (bool, error)
 	CancelVerificationRun(context.Context, string, string) (bool, error)
 	IsVerificationScenarioBusy(context.Context, string, string) (bool, error)
 	IsVerificationRunBusy(context.Context, string, string) (bool, error)
+}
+
+// 検証実行結果リポジトリ
+type VerificationRunResultRepository interface {
+	GetVerificationRun(context.Context, string, string) (domain.VerificationRun, bool, error)
+	SaveVerificationRunResult(context.Context, string, domain.VerificationRun) (bool, error)
 }
 
 // 現在の検証ワークスペース取得
@@ -362,7 +368,7 @@ func (u *VerificationScenarioUseCase) prepareVerificationRun(ctx context.Context
 	if requireCurrentWorkspace && workspaceName != verificationWorkspaceName(*activeID, scenarioID) {
 		return apperr.New(apperr.CodeVerificationNamespaceFailed)
 	}
-	_, _, runFound, err := states.GetVerificationRun(ctx, *activeID, runID)
+	_, _, runFound, err := states.GetVerificationRunState(ctx, *activeID, runID)
 	if err != nil {
 		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
@@ -403,7 +409,7 @@ func (u *VerificationScenarioUseCase) UpdateVerificationRunState(ctx context.Con
 	if !ok {
 		return apperr.New(apperr.CodeScenarioStoreFailed)
 	}
-	_, currentState, found, err := states.GetVerificationRun(ctx, *activeID, runID)
+	_, currentState, found, err := states.GetVerificationRunState(ctx, *activeID, runID)
 	if err != nil {
 		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
@@ -437,7 +443,7 @@ func (u *VerificationScenarioUseCase) CancelVerificationRun(ctx context.Context,
 	if !ok {
 		return apperr.New(apperr.CodeScenarioStoreFailed)
 	}
-	_, currentState, found, err := states.GetVerificationRun(ctx, *activeID, runID)
+	_, currentState, found, err := states.GetVerificationRunState(ctx, *activeID, runID)
 	if err != nil {
 		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 	}
@@ -683,6 +689,59 @@ func (u *VerificationScenarioUseCase) ListVerificationRuns(ctx context.Context, 
 	}
 
 	return runs, nil
+}
+
+// 検証実行詳細取得
+func (u *VerificationScenarioUseCase) GetVerificationRun(ctx context.Context, runID string) (domain.VerificationRun, error) {
+	profiles, activeID, err := u.profiles.LoadProfiles()
+	if err != nil {
+		return domain.VerificationRun{}, err
+	}
+	if activeID == nil || !containsVerificationScenarioProfile(profiles, *activeID) {
+		return domain.VerificationRun{}, apperr.New(apperr.CodeProfileNotFound)
+	}
+	results, ok := u.repository.(VerificationRunResultRepository)
+	if !ok {
+		return domain.VerificationRun{}, apperr.New(apperr.CodeScenarioStoreFailed)
+	}
+
+	run, found, err := results.GetVerificationRun(ctx, *activeID, runID)
+	if err != nil {
+		return domain.VerificationRun{}, apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !found {
+		return domain.VerificationRun{}, apperr.New(apperr.CodeScenarioNotFound)
+	}
+
+	return run, nil
+}
+
+// 検証実行結果保存
+func (u *VerificationScenarioUseCase) SaveVerificationRunResult(ctx context.Context, run domain.VerificationRun) error {
+	profiles, activeID, err := u.profiles.LoadProfiles()
+	if err != nil {
+		return err
+	}
+	if activeID == nil || !containsVerificationScenarioProfile(profiles, *activeID) {
+		return apperr.New(apperr.CodeProfileNotFound)
+	}
+	if run.RunID == "" || run.ScenarioID == "" {
+		return apperr.New(apperr.CodeValidationFailed)
+	}
+	results, ok := u.repository.(VerificationRunResultRepository)
+	if !ok {
+		return apperr.New(apperr.CodeScenarioStoreFailed)
+	}
+
+	saved, err := results.SaveVerificationRunResult(ctx, *activeID, run)
+	if err != nil {
+		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !saved {
+		return apperr.New(apperr.CodeScenarioNotFound)
+	}
+
+	return nil
 }
 
 // 検証実行プレビュー取得

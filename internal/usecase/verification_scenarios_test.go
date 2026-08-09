@@ -103,6 +103,13 @@ type verificationScenarioRepositoryStub struct {
 	runState               string
 	runFound               bool
 	runErr                 error
+	runDetail              domain.VerificationRun
+	runDetailFound         bool
+	runDetailErr           error
+	savedRun               domain.VerificationRun
+	saveRunFound           bool
+	saveRunErr             error
+	saveRunCalls           int
 	updateRunFound         bool
 	updateRunErr           error
 	updateRunCalls         int
@@ -258,8 +265,24 @@ func (s *verificationScenarioRepositoryStub) CreateVerificationRun(_ context.Con
 }
 
 // 実行状態取得再現
-func (s *verificationScenarioRepositoryStub) GetVerificationRun(context.Context, string, string) (string, string, bool, error) {
+func (s *verificationScenarioRepositoryStub) GetVerificationRunState(context.Context, string, string) (string, string, bool, error) {
 	return s.runScenarioID, s.runState, s.runFound, s.runErr
+}
+
+// 検証実行詳細取得再現
+func (s *verificationScenarioRepositoryStub) GetVerificationRun(_ context.Context, profileID, _ string) (domain.VerificationRun, bool, error) {
+	s.profileID = profileID
+
+	return s.runDetail, s.runDetailFound, s.runDetailErr
+}
+
+// 検証実行結果保存再現
+func (s *verificationScenarioRepositoryStub) SaveVerificationRunResult(_ context.Context, profileID string, run domain.VerificationRun) (bool, error) {
+	s.profileID = profileID
+	s.savedRun = run
+	s.saveRunCalls++
+
+	return s.saveRunFound, s.saveRunErr
 }
 
 // 実行中run取得再現
@@ -504,15 +527,15 @@ func TestVerificationScenarioUseCaseRestartNormalizesVerificationWorkspace(t *te
 	if got := afterRestartWorkspace.createCalls; got != 0 {
 		t.Errorf("CreateWorkspace() calls after restart = %d, want %d", got, 0)
 	}
-	_, runState, runFound, err := stateRepository.GetVerificationRun(context.Background(), profile.ID, "run-1")
+	_, runState, runFound, err := stateRepository.GetVerificationRunState(context.Background(), profile.ID, "run-1")
 	if err != nil {
-		t.Fatalf("GetVerificationRun() error = %v", err)
+		t.Fatalf("GetVerificationRunState() error = %v", err)
 	}
 	if !runFound {
-		t.Fatal("GetVerificationRun() found = false, want true")
+		t.Fatal("GetVerificationRunState() found = false, want true")
 	}
 	if runState != "canceled" {
-		t.Errorf("GetVerificationRun() state = %q, want %q", runState, "canceled")
+		t.Errorf("GetVerificationRunState() state = %q, want %q", runState, "canceled")
 	}
 }
 
@@ -3755,6 +3778,235 @@ func TestVerificationScenarioUseCaseListVerificationRuns(t *testing.T) {
 			}
 			if tt.wantCallRepo && (repository.profileID != profile.ID || repository.runScenarioID != "scenario-1") {
 				t.Errorf("ListVerificationRuns() repository arguments = (%q, %q), want (%q, %q)", repository.profileID, repository.runScenarioID, profile.ID, "scenario-1")
+			}
+		})
+	}
+}
+
+// 検証実行詳細取得検証
+func TestVerificationScenarioUseCaseGetVerificationRun(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	wantRun := domain.VerificationRun{
+		RunID:         "run-1",
+		ScenarioID:    "scenario-1",
+		State:         "succeeded",
+		PhaseCounts:   []domain.VerificationRunPhaseCount{},
+		Measurements:  []domain.VerificationRunMeasurement{},
+		Observations:  []domain.VerificationRunObservation{},
+		PlanSummaries: []domain.VerificationRunPlanSummary{},
+	}
+	tests := []struct {
+		name          string
+		activeID      *string
+		run           domain.VerificationRun
+		found         bool
+		repository    error
+		profilesErr   error
+		withoutResult bool
+		wantCode      apperr.Code
+	}{
+		{
+			name:     "アクティブプロファイルの詳細を返す",
+			activeID: stringPointer(profile.ID),
+			run:      wantRun,
+			found:    true,
+		},
+		{
+			name:     "アクティブプロファイルなし",
+			wantCode: apperr.CodeProfileNotFound,
+		},
+		{
+			name:        "プロファイル読込障害を返す",
+			profilesErr: errors.New("load profiles failed"),
+		},
+		{
+			name:          "結果取得未対応を安全に変換する",
+			activeID:      stringPointer(profile.ID),
+			withoutResult: true,
+			wantCode:      apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name:     "他プロファイルのrunを未発見として扱う",
+			activeID: stringPointer(profile.ID),
+			wantCode: apperr.CodeScenarioNotFound,
+		},
+		{
+			name:       "リポジトリ障害を安全に変換する",
+			activeID:   stringPointer(profile.ID),
+			repository: errors.New("dsn=file:/private/secret password=secret"),
+			wantCode:   apperr.CodeScenarioStoreFailed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := &verificationScenarioRepositoryStub{
+				runDetail:      tt.run,
+				runDetailFound: tt.found,
+				runDetailErr:   tt.repository,
+			}
+			profiles := verificationScenarioProfilesStub{
+				profiles: []domain.Profile{profile},
+				activeID: tt.activeID,
+				err:      tt.profilesErr,
+			}
+			var useCase *VerificationScenarioUseCase
+			if tt.withoutResult {
+				useCase = NewVerificationScenarioUseCase(profiles, verificationScenarioRepositoryWithoutWorkspaceState{})
+			} else {
+				useCase = NewVerificationScenarioUseCase(profiles, repository)
+			}
+
+			got, gotErr := useCase.GetVerificationRun(context.Background(), "run-1")
+			if tt.wantCode != "" {
+				if !apperr.IsCode(gotErr, tt.wantCode) {
+					t.Errorf("GetVerificationRun() error code = %v, want %v", apperr.As(gotErr), tt.wantCode)
+				}
+
+				return
+			}
+			if tt.profilesErr != nil {
+				if !errors.Is(gotErr, tt.profilesErr) {
+					t.Errorf("GetVerificationRun() error = %v, want wrapped %v", gotErr, tt.profilesErr)
+				}
+
+				return
+			}
+			if gotErr != nil {
+				t.Fatalf("GetVerificationRun() error = %v", gotErr)
+			}
+			if !reflect.DeepEqual(got, wantRun) {
+				t.Errorf("GetVerificationRun() = %#v, want %#v", got, wantRun)
+			}
+			if repository.profileID != profile.ID {
+				t.Errorf("GetVerificationRun() profile ID = %q, want %q", repository.profileID, profile.ID)
+			}
+		})
+	}
+}
+
+// 検証実行結果保存検証
+func TestVerificationScenarioUseCaseSaveVerificationRunResult(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	validRun := domain.VerificationRun{
+		RunID:      "run-1",
+		ScenarioID: "scenario-1",
+	}
+	tests := []struct {
+		name          string
+		activeID      *string
+		run           domain.VerificationRun
+		saved         bool
+		profilesErr   error
+		repository    error
+		withoutResult bool
+		wantCode      apperr.Code
+		wantSaveCall  bool
+	}{
+		{
+			name:     "アクティブプロファイルなし",
+			run:      validRun,
+			wantCode: apperr.CodeProfileNotFound,
+		},
+		{
+			name:        "プロファイル読込障害を返す",
+			run:         validRun,
+			profilesErr: errors.New("load profiles failed"),
+		},
+		{
+			name:     "run IDなしを拒否する",
+			activeID: stringPointer(profile.ID),
+			run: domain.VerificationRun{
+				ScenarioID: "scenario-1",
+			},
+			wantCode: apperr.CodeValidationFailed,
+		},
+		{
+			name:     "シナリオIDなしを拒否する",
+			activeID: stringPointer(profile.ID),
+			run: domain.VerificationRun{
+				RunID: "run-1",
+			},
+			wantCode: apperr.CodeValidationFailed,
+		},
+		{
+			name:          "結果保存未対応を安全に変換する",
+			activeID:      stringPointer(profile.ID),
+			run:           validRun,
+			withoutResult: true,
+			wantCode:      apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name:         "run未発見を返す",
+			activeID:     stringPointer(profile.ID),
+			run:          validRun,
+			wantCode:     apperr.CodeScenarioNotFound,
+			wantSaveCall: true,
+		},
+		{
+			name:         "リポジトリ障害を安全に変換する",
+			activeID:     stringPointer(profile.ID),
+			run:          validRun,
+			repository:   errors.New("dsn=file:/private/secret password=secret"),
+			wantCode:     apperr.CodeScenarioStoreFailed,
+			wantSaveCall: true,
+		},
+		{
+			name:         "結果を保存する",
+			activeID:     stringPointer(profile.ID),
+			run:          validRun,
+			saved:        true,
+			wantSaveCall: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := &verificationScenarioRepositoryStub{
+				saveRunFound: tt.saved,
+				saveRunErr:   tt.repository,
+			}
+			profiles := verificationScenarioProfilesStub{
+				profiles: []domain.Profile{profile},
+				activeID: tt.activeID,
+				err:      tt.profilesErr,
+			}
+			var useCase *VerificationScenarioUseCase
+			if tt.withoutResult {
+				useCase = NewVerificationScenarioUseCase(profiles, verificationScenarioRepositoryWithoutWorkspaceState{})
+			} else {
+				useCase = NewVerificationScenarioUseCase(profiles, repository)
+			}
+
+			gotErr := useCase.SaveVerificationRunResult(context.Background(), tt.run)
+			if tt.profilesErr != nil {
+				if !errors.Is(gotErr, tt.profilesErr) {
+					t.Errorf("SaveVerificationRunResult() error = %v, want wrapped %v", gotErr, tt.profilesErr)
+				}
+			} else if tt.wantCode != "" {
+				if !apperr.IsCode(gotErr, tt.wantCode) {
+					t.Errorf("SaveVerificationRunResult() error code = %v, want %v", apperr.As(gotErr), tt.wantCode)
+				}
+			} else if gotErr != nil {
+				t.Fatalf("SaveVerificationRunResult() error = %v", gotErr)
+			}
+			if gotSaveCall := repository.saveRunCalls == 1; gotSaveCall != tt.wantSaveCall {
+				t.Errorf("SaveVerificationRunResult() repository called = %v, want %v", gotSaveCall, tt.wantSaveCall)
+			}
+			if !tt.wantSaveCall {
+				return
+			}
+			if repository.profileID != profile.ID {
+				t.Errorf("SaveVerificationRunResult() profile ID = %q, want %q", repository.profileID, profile.ID)
+			}
+			if !reflect.DeepEqual(repository.savedRun, tt.run) {
+				t.Errorf("SaveVerificationRunResult() run = %#v, want %#v", repository.savedRun, tt.run)
 			}
 		})
 	}
