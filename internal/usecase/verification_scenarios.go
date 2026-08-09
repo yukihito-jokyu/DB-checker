@@ -44,6 +44,7 @@ type VerificationWorkspaceStateRepository interface {
 	GetVerificationRun(context.Context, string, string) (string, string, bool, error)
 	GetActiveVerificationRun(context.Context, string, string) (string, string, bool, error)
 	UpdateVerificationRunState(context.Context, string, string, string) (bool, error)
+	CancelVerificationRun(context.Context, string, string) (bool, error)
 	IsVerificationScenarioBusy(context.Context, string, string) (bool, error)
 	IsVerificationRunBusy(context.Context, string, string) (bool, error)
 }
@@ -417,6 +418,40 @@ func (u *VerificationScenarioUseCase) UpdateVerificationRunState(ctx context.Con
 	}
 	if !updated {
 		return apperr.New(apperr.CodeScenarioNotFound)
+	}
+
+	return nil
+}
+
+// 検証実行中断受付
+func (u *VerificationScenarioUseCase) CancelVerificationRun(ctx context.Context, runID string) error {
+	profiles, activeID, err := u.profiles.LoadProfiles()
+	if err != nil {
+		return err
+	}
+	if activeID == nil || !containsVerificationScenarioProfile(profiles, *activeID) {
+		return apperr.New(apperr.CodeProfileNotFound)
+	}
+	states, ok := u.repository.(VerificationWorkspaceStateRepository)
+	if !ok {
+		return apperr.New(apperr.CodeScenarioStoreFailed)
+	}
+	_, currentState, found, err := states.GetVerificationRun(ctx, *activeID, runID)
+	if err != nil {
+		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !found {
+		return apperr.New(apperr.CodeScenarioNotFound)
+	}
+	if currentState != "prepared" && currentState != "running" {
+		return apperr.New(apperr.CodeValidationFailed)
+	}
+	updated, err := states.CancelVerificationRun(ctx, *activeID, runID)
+	if err != nil {
+		return apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !updated {
+		return apperr.New(apperr.CodeValidationFailed)
 	}
 
 	return nil
