@@ -176,21 +176,22 @@ func (h *AppHandler) GetVerificationWorkspace() Response[VerificationWorkspaceRe
 }
 
 // 検証ワークスペース終了
-func (h *AppHandler) ExitVerificationWorkspace(scenarioID string) Response[struct{}] {
+func (h *AppHandler) ExitVerificationWorkspace() Response[VerificationWorkspaceResponse] {
 	h.logger.Info(context.Background(), "verification workspace exit requested", slog.String("operation", "verification_workspace_exit"))
 	if h.verificationScenarios == nil {
 		err := apperr.New(apperr.CodeScenarioStoreFailed)
 		h.logFailureWithCode("verification workspace exit failed", "verification_workspace_exit", err)
 
-		return Fail[struct{}](err)
+		return Fail[VerificationWorkspaceResponse](err)
 	}
-	if err := h.verificationScenarios.ExitVerificationWorkspace(context.Background(), scenarioID); err != nil {
+	workspace, err := h.verificationScenarios.ExitVerificationWorkspace(context.Background())
+	if err != nil {
 		h.logFailureWithCode("verification workspace exit failed", "verification_workspace_exit", err)
 
-		return Fail[struct{}](err)
+		return Fail[VerificationWorkspaceResponse](err)
 	}
 
-	return OK(struct{}{})
+	return OK(VerificationWorkspaceResponse{Mode: workspace.Mode, ScenarioID: workspace.ScenarioID, WorkspaceName: workspace.WorkspaceName, RunID: workspace.RunID, RunState: workspace.RunState})
 }
 
 // 検証実行状態作成

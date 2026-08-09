@@ -18,7 +18,7 @@ export function DuplicateVerificationScenario(arg1:string):Promise<wails.Respons
 
 export function EnterVerificationWorkspace(arg1:string):Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationWorkspaceResponse_>;
 
-export function ExitVerificationWorkspace(arg1:string):Promise<wails.Response_struct____>;
+export function ExitVerificationWorkspace():Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationWorkspaceResponse_>;
 
 export function GetConfig():Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ConfigResponse_>;
 

@@ -47,6 +47,7 @@ type verificationScenarioHandlerRepositoryStub struct {
 	currentScenarioID      string
 	currentFound           bool
 	currentErr             error
+	deleteCurrentCalls     *int
 	saveWorkspaceErr       error
 	runScenarioID          string
 	runState               string
@@ -497,7 +498,11 @@ func (verificationScenarioHandlerRepositoryStub) SaveCurrentVerificationWorkspac
 }
 
 // 現在のワークスペース削除再現
-func (verificationScenarioHandlerRepositoryStub) DeleteCurrentVerificationWorkspace(context.Context, string, string) error {
+func (s verificationScenarioHandlerRepositoryStub) DeleteCurrentVerificationWorkspace(context.Context, string, string) error {
+	if s.deleteCurrentCalls != nil {
+		*s.deleteCurrentCalls++
+	}
+
 	return nil
 }
 
@@ -1186,11 +1191,12 @@ func TestAppHandlerDeleteVerificationScenario(t *testing.T) {
 func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
 	tests := []struct {
-		name       string
-		operation  string
-		useCaseNil bool
-		repository verificationScenarioHandlerRepositoryStub
-		wantCode   apperr.Code
+		name                   string
+		operation              string
+		useCaseNil             bool
+		repository             verificationScenarioHandlerRepositoryStub
+		wantCode               apperr.Code
+		wantDeleteCurrentCalls int
 	}{
 		{
 			name:      "現在ワークスペースの通常モードを返す",
@@ -1235,11 +1241,24 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 			name:      "ワークスペース終了成功を返す",
 			operation: "exit",
 			repository: verificationScenarioHandlerRepositoryStub{
-				found:          true,
-				workspaceFound: true,
-				workspaceState: "test",
-				workspaceName:  "db_checker_v_profile_scenario",
+				currentScenarioID: "scenario-1",
+				currentFound:      true,
+				workspaceFound:    true,
+				workspaceState:    "test",
+				workspaceName:     "db_checker_v_profile_scenario",
 			},
+			wantDeleteCurrentCalls: 1,
+		},
+		{
+			name:      "inactiveの現在ワークスペースを復旧削除して通常モードを返す",
+			operation: "exit",
+			repository: verificationScenarioHandlerRepositoryStub{
+				currentScenarioID: "scenario-1",
+				currentFound:      true,
+				workspaceFound:    true,
+				workspaceState:    "inactive",
+			},
+			wantDeleteCurrentCalls: 1,
 		},
 		{
 			name:       "ワークスペース終了の未注入を安全な失敗で返す",
@@ -1250,7 +1269,14 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 		{
 			name:      "ワークスペース終了のユースケース失敗を安全に返す",
 			operation: "exit",
-			wantCode:  apperr.CodeScenarioNotFound,
+			repository: verificationScenarioHandlerRepositoryStub{
+				currentScenarioID: "scenario-1",
+				currentFound:      true,
+				workspaceFound:    true,
+				workspaceState:    "test",
+				runBusy:           true,
+			},
+			wantCode: apperr.CodeScenarioBusy,
 		},
 		{
 			name:      "実行準備成功を返す",
@@ -1299,6 +1325,8 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var scenarioUseCase *usecase.VerificationScenarioUseCase
 			if !tt.useCaseNil {
+				deleteCurrentCalls := 0
+				tt.repository.deleteCurrentCalls = &deleteCurrentCalls
 				scenarioUseCase = usecase.NewVerificationScenarioUseCase(
 					verificationScenarioHandlerProfilesStub{
 						profiles: []domain.Profile{profile},
@@ -1326,8 +1354,8 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 					errorCode = got.Error.Code
 				}
 			case "exit":
-				got := handler.ExitVerificationWorkspace("scenario-1")
-				success = got.Data != nil && got.Error == nil
+				got := handler.ExitVerificationWorkspace()
+				success = got.Data != nil && got.Error == nil && got.Data.Mode == "normal" && got.Data.ScenarioID == nil && got.Data.WorkspaceName == nil && got.Data.RunID == nil && got.Data.RunState == nil
 				if got.Error != nil {
 					errorCode = got.Error.Code
 				}
@@ -1362,6 +1390,9 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 			}
 			if !success {
 				t.Errorf("%s handler success = %v, want true; error code = %q", tt.operation, success, errorCode)
+			}
+			if tt.repository.deleteCurrentCalls != nil && *tt.repository.deleteCurrentCalls != tt.wantDeleteCurrentCalls {
+				t.Errorf("DeleteCurrentVerificationWorkspace() calls = %d, want %d", *tt.repository.deleteCurrentCalls, tt.wantDeleteCurrentCalls)
 			}
 		})
 	}

@@ -34,8 +34,8 @@ export function EnterVerificationWorkspace(arg1) {
   return window['go']['wails']['AppHandler']['EnterVerificationWorkspace'](arg1);
 }
 
-export function ExitVerificationWorkspace(arg1) {
-  return window['go']['wails']['AppHandler']['ExitVerificationWorkspace'](arg1);
+export function ExitVerificationWorkspace() {
+  return window['go']['wails']['AppHandler']['ExitVerificationWorkspace']();
 }
 
 export function GetConfig() {

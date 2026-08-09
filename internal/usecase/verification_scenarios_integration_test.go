@@ -88,8 +88,29 @@ func TestVerificationScenarioUseCaseEnterVerificationWorkspaceIntegration(t *tes
 				t.Errorf("EnterVerificationWorkspace() reuse = %q, want %q", reusedName, workspaceNameA)
 			}
 			verificationWorkspaceIntegrationMarkerCreate(t, target, workspaceNameA)
-			if err := useCase.ExitVerificationWorkspace(context.Background(), scenarioA.ID); err != nil {
+			workspace, err := useCase.ExitVerificationWorkspace(context.Background())
+			if err != nil {
 				t.Fatalf("ExitVerificationWorkspace() error = %v", err)
+			}
+			if got := workspace.Mode; got != "normal" {
+				t.Errorf("ExitVerificationWorkspace() Mode = %q, want %q", got, "normal")
+			}
+			if err := stateRepository.SaveCurrentVerificationWorkspace(context.Background(), profile.ID, scenarioA.ID); err != nil {
+				t.Fatalf("SaveCurrentVerificationWorkspace() stale row error = %v", err)
+			}
+			workspace, err = useCase.ExitVerificationWorkspace(context.Background())
+			if err != nil {
+				t.Fatalf("ExitVerificationWorkspace() stale row recovery error = %v", err)
+			}
+			if got := workspace.Mode; got != "normal" {
+				t.Errorf("ExitVerificationWorkspace() stale row recovery Mode = %q, want %q", got, "normal")
+			}
+			_, currentFound, err := stateRepository.GetCurrentVerificationWorkspace(context.Background(), profile.ID)
+			if err != nil {
+				t.Fatalf("GetCurrentVerificationWorkspace() after stale row recovery error = %v", err)
+			}
+			if currentFound {
+				t.Error("GetCurrentVerificationWorkspace() after stale row recovery found = true, want false")
 			}
 			inactiveName, err := useCase.EnterVerificationWorkspace(context.Background(), scenarioA.ID)
 			if err != nil {
