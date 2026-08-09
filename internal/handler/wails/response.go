@@ -81,6 +81,26 @@ type VerificationRunObservationResponse struct {
 	Message string `json:"message"`
 }
 
+type VerificationRunComparisonResponse struct {
+	Base       VerificationRunComparisonValueResponse      `json:"base"`
+	Comparison VerificationRunComparisonValueResponse      `json:"comparison"`
+	Difference VerificationRunComparisonDifferenceResponse `json:"difference"`
+}
+
+type VerificationRunComparisonValueResponse struct {
+	RunID               string                               `json:"runId"`
+	InsertedRows        int                                  `json:"insertedRows"`
+	ElapsedMilliseconds int64                                `json:"elapsedMilliseconds"`
+	Throughput          *float64                             `json:"throughput"`
+	Observations        []VerificationRunObservationResponse `json:"observations"`
+}
+
+type VerificationRunComparisonDifferenceResponse struct {
+	InsertedRows        int      `json:"insertedRows"`
+	ElapsedMilliseconds int64    `json:"elapsedMilliseconds"`
+	Throughput          *float64 `json:"throughput"`
+}
+
 type VerificationRunPlanSummaryResponse struct {
 	Operation     string `json:"operation"`
 	NodeType      string `json:"nodeType"`
@@ -173,6 +193,11 @@ type CancelVerificationRunResponse struct {
 type UpdateVerificationRunStateRequest struct {
 	RunID string `json:"runId"`
 	State string `json:"state"`
+}
+
+type CompareVerificationRunsRequest struct {
+	BaseRunID       string `json:"baseRunId"`
+	ComparisonRunID string `json:"comparisonRunId"`
 }
 
 type SaveConnectionProfileRequest struct {

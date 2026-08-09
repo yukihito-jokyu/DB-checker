@@ -343,6 +343,26 @@ func (h *AppHandler) GetVerificationRun(runID string) Response[VerificationRunRe
 	return OK(verificationRunResponse(run))
 }
 
+// 検証実行比較
+func (h *AppHandler) CompareVerificationRuns(request CompareVerificationRunsRequest) Response[VerificationRunComparisonResponse] {
+	h.logger.Info(context.Background(), "verification runs comparison requested", slog.String("operation", "verification_runs_compare"))
+	if h.verificationScenarios == nil {
+		err := apperr.New(apperr.CodeScenarioStoreFailed)
+		h.logFailureWithCode("verification runs comparison failed", "verification_runs_compare", err)
+
+		return Fail[VerificationRunComparisonResponse](err)
+	}
+
+	comparison, err := h.verificationScenarios.CompareVerificationRuns(context.Background(), request.BaseRunID, request.ComparisonRunID)
+	if err != nil {
+		h.logFailureWithCode("verification runs comparison failed", "verification_runs_compare", err)
+
+		return Fail[VerificationRunComparisonResponse](err)
+	}
+
+	return OK(verificationRunComparisonResponse(comparison))
+}
+
 // 検証シナリオ詳細取得
 func (h *AppHandler) GetVerificationScenario(scenarioID string) Response[VerificationScenarioResponse] {
 	h.logger.Info(context.Background(), "verification scenario requested", slog.String("operation", "verification_scenario_get"))
@@ -436,6 +456,31 @@ func verificationRunResponse(run domain.VerificationRun) VerificationRunResponse
 	}
 	for _, value := range run.PlanSummaries {
 		response.PlanSummaries = append(response.PlanSummaries, VerificationRunPlanSummaryResponse{Operation: value.Operation, NodeType: value.NodeType, EstimatedRows: value.EstimatedRows, ActualRows: value.ActualRows, UsesIndex: value.UsesIndex})
+	}
+
+	return response
+}
+
+// 検証実行比較応答変換
+func verificationRunComparisonResponse(comparison domain.VerificationRunComparison) VerificationRunComparisonResponse {
+	return VerificationRunComparisonResponse{
+		Base:       verificationRunComparisonValueResponse(comparison.Base),
+		Comparison: verificationRunComparisonValueResponse(comparison.Comparison),
+		Difference: VerificationRunComparisonDifferenceResponse{InsertedRows: comparison.Difference.InsertedRows, ElapsedMilliseconds: comparison.Difference.ElapsedMilliseconds, Throughput: comparison.Difference.Throughput},
+	}
+}
+
+// 検証実行比較値応答変換
+func verificationRunComparisonValueResponse(value domain.VerificationRunComparisonValue) VerificationRunComparisonValueResponse {
+	response := VerificationRunComparisonValueResponse{
+		RunID:               value.RunID,
+		InsertedRows:        value.InsertedRows,
+		ElapsedMilliseconds: value.ElapsedMilliseconds,
+		Throughput:          value.Throughput,
+		Observations:        make([]VerificationRunObservationResponse, 0, len(value.Observations)),
+	}
+	for _, observation := range value.Observations {
+		response.Observations = append(response.Observations, VerificationRunObservationResponse{Kind: observation.Kind, Message: observation.Message})
 	}
 
 	return response
