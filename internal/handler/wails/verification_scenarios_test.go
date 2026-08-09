@@ -526,6 +526,11 @@ func (s verificationScenarioHandlerRepositoryStub) UpdateVerificationRunState(co
 	return s.updateRunFound, s.updateRunErr
 }
 
+// 実行中断状態更新再現
+func (s verificationScenarioHandlerRepositoryStub) CancelVerificationRun(context.Context, string, string) (bool, error) {
+	return s.updateRunFound, s.updateRunErr
+}
+
 // シナリオ使用中判定再現
 func (verificationScenarioHandlerRepositoryStub) IsVerificationScenarioBusy(context.Context, string, string) (bool, error) {
 	return false, nil
@@ -643,6 +648,101 @@ func TestAppHandlerStartVerificationRun(t *testing.T) {
 			}
 			if got.Data.RunID == "" {
 				t.Error("StartVerificationRun() Data.RunID = empty, want generated run ID")
+			}
+		})
+	}
+}
+
+// 検証実行中断受付ハンドラー検証
+func TestAppHandlerCancelVerificationRun(t *testing.T) {
+	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
+	tests := []struct {
+		name       string
+		useCaseNil bool
+		repository verificationScenarioHandlerRepositoryStub
+		runID      string
+		wantCode   apperr.Code
+		sensitive  string
+	}{
+		{
+			name:       "未注入ユースケースを安全な失敗で返す",
+			useCaseNil: true,
+			runID:      "run-1",
+			wantCode:   apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name:     "runなしを安全な失敗で返す",
+			runID:    "run-1",
+			wantCode: apperr.CodeScenarioNotFound,
+		},
+		{
+			name: "保存失敗で機密情報を返さない",
+			repository: verificationScenarioHandlerRepositoryStub{
+				runFound:     true,
+				runState:     "running",
+				updateRunErr: errors.New("super-secret dsn=mysql://user:password@example.test/app"),
+			},
+			runID:     "run-1",
+			wantCode:  apperr.CodeScenarioStoreFailed,
+			sensitive: "super-secret",
+		},
+		{
+			name: "中断受付結果をDTOで返す",
+			repository: verificationScenarioHandlerRepositoryStub{
+				runFound:       true,
+				runState:       "running",
+				updateRunFound: true,
+			},
+			runID: "run-1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var scenarioUseCase *usecase.VerificationScenarioUseCase
+			if !tt.useCaseNil {
+				scenarioUseCase = usecase.NewVerificationScenarioUseCase(
+					verificationScenarioHandlerProfilesStub{
+						profiles: []domain.Profile{profile},
+						activeID: stringPointer(profile.ID),
+					},
+					tt.repository,
+				)
+			}
+
+			var output bytes.Buffer
+			handler := NewAppHandler(applogger.NewWithWriter(&output, slog.LevelDebug), config.NewStore(t.TempDir()), nil, scenarioUseCase)
+			got := handler.CancelVerificationRun(tt.runID)
+			if tt.wantCode != "" {
+				if got.Data != nil {
+					t.Errorf("CancelVerificationRun() Data = %#v, want nil", got.Data)
+				}
+				if got.Error == nil {
+					t.Fatal("CancelVerificationRun() Error = nil, want error response")
+				}
+				if got.Error.Code != string(tt.wantCode) {
+					t.Errorf("Error.Code = %q, want %q", got.Error.Code, tt.wantCode)
+				}
+				if tt.sensitive != "" && bytes.Contains([]byte(got.Error.Message), []byte(tt.sensitive)) {
+					t.Errorf("Error.Message = %q, must not contain sensitive detail", got.Error.Message)
+				}
+				if tt.sensitive != "" && bytes.Contains(output.Bytes(), []byte(tt.sensitive)) {
+					t.Errorf("log = %q, must not contain sensitive detail", output.String())
+				}
+
+				return
+			}
+			if got.Error != nil {
+				t.Fatalf("CancelVerificationRun() Error = %#v, want nil", got.Error)
+			}
+			if got.Data == nil {
+				t.Fatal("CancelVerificationRun() Data = nil, want cancellation response")
+			}
+			if got.Data.RunID != tt.runID {
+				t.Errorf("Data.RunID = %q, want %q", got.Data.RunID, tt.runID)
+			}
+			if got.Data.State != "canceling" {
+				t.Errorf("Data.State = %q, want %q", got.Data.State, "canceling")
 			}
 		})
 	}
