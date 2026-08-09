@@ -807,6 +807,26 @@ func (r *SQLiteVerificationScenarioRepository) UpdateVerificationRunState(ctx co
 	return updated > 0, nil
 }
 
+// 検証実行中断状態の条件付き更新
+func (r *SQLiteVerificationScenarioRepository) CancelVerificationRun(ctx context.Context, profileID, runID string) (bool, error) {
+	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
+	if err != nil {
+		return false, fmt.Errorf("open verification scenario database: %w", err)
+	}
+	defer database.Close()
+
+	result, err := database.ExecContext(ctx, `UPDATE verification_runs SET state = 'canceling' WHERE profile_id = ? AND id = ? AND state IN ('prepared', 'running')`, profileID, runID)
+	if err != nil {
+		return false, fmt.Errorf("cancel verification run: %w", err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count canceled verification runs: %w", err)
+	}
+
+	return updated > 0, nil
+}
+
 // 検証シナリオ使用中判定
 func (r *SQLiteVerificationScenarioRepository) IsVerificationScenarioBusy(ctx context.Context, profileID, scenarioID string) (bool, error) {
 	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
