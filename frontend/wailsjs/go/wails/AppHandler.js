@@ -14,6 +14,10 @@ export function CheckProfiles() {
   return window['go']['wails']['AppHandler']['CheckProfiles']();
 }
 
+export function CompareVerificationRuns(arg1) {
+  return window['go']['wails']['AppHandler']['CompareVerificationRuns'](arg1);
+}
+
 export function CreateVerificationScenario(arg1) {
   return window['go']['wails']['AppHandler']['CreateVerificationScenario'](arg1);
 }
