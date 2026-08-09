@@ -510,6 +510,35 @@ func (r *SQLiteVerificationScenarioRepository) ListVerificationScenarios(ctx con
 	return scenarios, nil
 }
 
+// 検証実行履歴一覧取得
+func (r *SQLiteVerificationScenarioRepository) ListVerificationRuns(ctx context.Context, profileID, scenarioID string) ([]domain.VerificationRunSummary, error) {
+	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
+	if err != nil {
+		return nil, fmt.Errorf("open verification scenario database: %w", err)
+	}
+	defer database.Close()
+
+	rows, err := database.QueryContext(ctx, `SELECT id, state FROM verification_runs WHERE profile_id = ? AND scenario_id = ? ORDER BY rowid DESC`, profileID, scenarioID)
+	if err != nil {
+		return nil, fmt.Errorf("query verification runs: %w", err)
+	}
+	defer rows.Close()
+
+	runs := make([]domain.VerificationRunSummary, 0)
+	for rows.Next() {
+		var run domain.VerificationRunSummary
+		if err := rows.Scan(&run.RunID, &run.State); err != nil {
+			return nil, fmt.Errorf("scan verification run: %w", err)
+		}
+		runs = append(runs, run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate verification runs: %w", err)
+	}
+
+	return runs, nil
+}
+
 // 検証シナリオ詳細取得
 func (r *SQLiteVerificationScenarioRepository) GetVerificationScenario(ctx context.Context, profileID, scenarioID string) (domain.VerificationScenario, bool, error) {
 	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)

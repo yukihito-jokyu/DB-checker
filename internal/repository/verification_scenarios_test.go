@@ -575,6 +575,188 @@ func TestSQLiteVerificationScenarioRepositoryListVerificationScenariosFailures(t
 	}
 }
 
+// SQLite実行履歴一覧取得検証
+func TestSQLiteVerificationScenarioRepositoryListVerificationRuns(t *testing.T) {
+	tests := []struct {
+		name       string
+		profileID  string
+		scenarioID string
+		seed       []struct {
+			id         string
+			profileID  string
+			scenarioID string
+			state      string
+		}
+		want []domain.VerificationRunSummary
+	}{
+		{
+			name:       "プロファイルとシナリオで絞り込み新しい順に返す",
+			profileID:  "profile-1",
+			scenarioID: "scenario-1",
+			seed: []struct {
+				id         string
+				profileID  string
+				scenarioID string
+				state      string
+			}{
+				{
+					id:         "run-1",
+					profileID:  "profile-1",
+					scenarioID: "scenario-1",
+					state:      "canceled",
+				},
+				{
+					id:         "run-other-scenario",
+					profileID:  "profile-1",
+					scenarioID: "scenario-2",
+					state:      "succeeded",
+				},
+				{
+					id:         "run-other-profile",
+					profileID:  "profile-2",
+					scenarioID: "scenario-1",
+					state:      "failed",
+				},
+				{
+					id:         "run-2",
+					profileID:  "profile-1",
+					scenarioID: "scenario-1",
+					state:      "succeeded",
+				},
+			},
+			want: []domain.VerificationRunSummary{
+				{
+					RunID: "run-2",
+					State: "succeeded",
+				},
+				{
+					RunID: "run-1",
+					State: "canceled",
+				},
+			},
+		},
+		{
+			name:       "空履歴を空スライスで返す",
+			profileID:  "profile-1",
+			scenarioID: "scenario-1",
+			want:       []domain.VerificationRunSummary{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := NewSQLiteVerificationScenarioRepository(t.TempDir())
+			if err := repository.Initialize(context.Background()); err != nil {
+				t.Fatalf("Initialize() error = %v", err)
+			}
+			database, err := sql.Open("sqlite", repository.databasePath)
+			if err != nil {
+				t.Fatalf("sql.Open() error = %v", err)
+			}
+			for _, run := range tt.seed {
+				if _, err := database.ExecContext(context.Background(), `INSERT INTO verification_runs (id, profile_id, scenario_id, state) VALUES (?, ?, ?, ?)`, run.id, run.profileID, run.scenarioID, run.state); err != nil {
+					t.Fatalf("INSERT verification_runs error = %v", err)
+				}
+			}
+			if err := database.Close(); err != nil {
+				t.Fatalf("database.Close() error = %v", err)
+			}
+
+			got, err := repository.ListVerificationRuns(context.Background(), tt.profileID, tt.scenarioID)
+			if err != nil {
+				t.Fatalf("ListVerificationRuns() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ListVerificationRuns() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+// SQLite実行履歴一覧取得障害検証
+func TestSQLiteVerificationScenarioRepositoryListVerificationRunsFailures(t *testing.T) {
+	tests := []struct {
+		name string
+		open func(string, string) (*sql.DB, error)
+		want string
+	}{
+		{
+			name: "データベースオープン失敗",
+			open: func(string, string) (*sql.DB, error) {
+				return nil, errors.New("open failed")
+			},
+			want: "open verification scenario database",
+		},
+		{
+			name: "一覧クエリ失敗",
+			open: verificationScenarioScriptOpener("runs-query-error", verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					return nil, errors.New("runs query failed")
+				},
+			}),
+			want: "query verification runs",
+		},
+		{
+			name: "行走査失敗",
+			open: verificationScenarioScriptOpener("runs-scan-error", verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					return &verificationScenarioTestRows{
+						columns: []string{
+							"id",
+							"state",
+						},
+						values: [][]driver.Value{
+							{
+								nil,
+								"succeeded",
+							},
+						},
+					}, nil
+				},
+			}),
+			want: "scan verification run",
+		},
+		{
+			name: "行反復失敗",
+			open: verificationScenarioScriptOpener("runs-rows-error", verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					rows := &verificationScenarioTestRows{
+						columns: []string{
+							"id",
+							"state",
+						},
+						values: [][]driver.Value{
+							{
+								"run-1",
+								"succeeded",
+							},
+						},
+					}
+					rows.nextErr = errors.New("rows failed")
+
+					return rows, nil
+				},
+			}),
+			want: "iterate verification runs",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withVerificationScenarioOpener(t, tt.open)
+			repository := NewSQLiteVerificationScenarioRepository(t.TempDir())
+
+			_, err := repository.ListVerificationRuns(context.Background(), "profile-1", "scenario-1")
+			if err == nil {
+				t.Fatal("ListVerificationRuns() error = nil, want error")
+			}
+			if !containsErrorText(err, tt.want) {
+				t.Errorf("ListVerificationRuns() error = %v, want text %q", err, tt.want)
+			}
+		})
+	}
+}
+
 // SQLiteシナリオ詳細取得検証
 func TestSQLiteVerificationScenarioRepositoryGetVerificationScenario(t *testing.T) {
 	updatedAt := "2026-08-08T12:00:00.123456789Z"
