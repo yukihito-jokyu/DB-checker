@@ -268,18 +268,22 @@ func (u *VerificationScenarioUseCase) EnterVerificationWorkspace(ctx context.Con
 	if exists && (state == "active" || state == "test" || state == "deleting") {
 		return "", apperr.New(apperr.CodeScenarioBusy)
 	}
+	createWorkspace := false
 	if !exists {
 		name = verificationWorkspaceName(*activeID, scenarioID)
 		if err := states.SaveVerificationWorkspace(ctx, *activeID, scenarioID, name, "creating"); err != nil {
 			return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
 		}
+		createWorkspace = true
 	} else if state == "inactive" {
-		if err := states.SaveVerificationWorkspace(ctx, *activeID, scenarioID, name, "creating"); err != nil {
-			return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
-		}
+		// 既存workspaceは通常namespaceの後続変更を反映せず、そのまま再利用する。
+	} else if state == "creating" {
+		createWorkspace = true
 	}
-	if err := u.workspace.CreateWorkspace(ctx, activeProfile(profiles, *activeID), name); err != nil {
-		return "", apperr.Wrap(apperr.CodeVerificationNamespaceFailed, err)
+	if createWorkspace {
+		if err := u.workspace.CreateWorkspace(ctx, activeProfile(profiles, *activeID), name); err != nil {
+			return "", apperr.Wrap(apperr.CodeVerificationNamespaceFailed, err)
+		}
 	}
 	if err := states.SaveVerificationWorkspace(ctx, *activeID, scenarioID, name, "test"); err != nil {
 		return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)

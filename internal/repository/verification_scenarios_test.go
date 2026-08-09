@@ -2459,7 +2459,7 @@ func TestVerificationWorkspaceRepositoryDDL(t *testing.T) {
 				password: "secret",
 				found:    true,
 			},
-			wantStatement: "CREATE DATABASE IF NOT EXISTS `db_checker_v_profile_scenario`",
+			wantStatement: "CREATE DATABASE `db_checker_v_profile_scenario`",
 			wantOpenCalls: 1,
 		},
 		{
@@ -2470,7 +2470,7 @@ func TestVerificationWorkspaceRepositoryDDL(t *testing.T) {
 				password: "secret",
 				found:    true,
 			},
-			wantStatement: `CREATE SCHEMA IF NOT EXISTS "db_checker_v_profile_scenario"`,
+			wantStatement: `CREATE SCHEMA "db_checker_v_profile_scenario"`,
 			wantOpenCalls: 1,
 		},
 		{
@@ -2505,7 +2505,7 @@ func TestVerificationWorkspaceRepositoryDDL(t *testing.T) {
 				password: "secret",
 				found:    true,
 			},
-			wantStatement: "CREATE DATABASE IF NOT EXISTS `db_checker_v_profile_scenario`",
+			wantStatement: "CREATE DATABASE `db_checker_v_profile_scenario`",
 			wantOpenCalls: 1,
 		},
 		{
@@ -2516,7 +2516,7 @@ func TestVerificationWorkspaceRepositoryDDL(t *testing.T) {
 				password: "secret",
 				found:    true,
 			},
-			wantStatement: "CREATE DATABASE IF NOT EXISTS `db_checker_v_profile_scenario`",
+			wantStatement: "CREATE DATABASE `db_checker_v_profile_scenario`",
 			wantOpenCalls: 1,
 		},
 		{
@@ -2695,6 +2695,19 @@ func TestVerificationWorkspaceRepositoryDDL(t *testing.T) {
 					}
 
 					return openVerificationScenarioTestDatabase(nil, "workspace-"+tt.name, verificationScenarioDatabaseScript{
+						query: func(query string) (driver.Rows, error) {
+							if strings.Contains(query, "information_schema.key_column_usage") {
+								return verificationForeignKeyRows(), nil
+							}
+							if strings.Contains(query, "information_schema.schemata") {
+								return &verificationScenarioTestRows{
+									columns: []string{"exists"},
+									values:  [][]driver.Value{{false}},
+								}, nil
+							}
+
+							return &verificationScenarioTestRows{columns: []string{"name"}}, nil
+						},
 						exec: func(query string) (driver.Result, error) {
 							statement = query
 
@@ -2756,6 +2769,857 @@ func TestVerificationWorkspaceRepositoryDDL(t *testing.T) {
 	}
 }
 
+// 検証先識別子と文字列引用検証
+func TestQuoteVerificationValue(t *testing.T) {
+	tests := []struct {
+		name       string
+		dbType     domain.DBType
+		identifier string
+		want       string
+	}{
+		{
+			name:       "MySQL backtickをエスケープする",
+			dbType:     domain.DBTypeMySQL,
+			identifier: "order`detail",
+			want:       "`order``detail`",
+		},
+		{
+			name:       "PostgreSQL double quoteをエスケープする",
+			dbType:     domain.DBTypePostgres,
+			identifier: `order"detail`,
+			want:       `"order""detail"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := quoteVerificationIdentifier(tt.dbType, tt.identifier); got != tt.want {
+				t.Errorf("quoteVerificationIdentifier() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	if got := quoteVerificationString(`"workspace"."sequence'name"`); got != `"workspace"."sequence''name"` {
+		t.Errorf("quoteVerificationString() = %q, want %q", got, `"workspace"."sequence''name"`)
+	}
+}
+
+// 構造複製補償削除失敗からの再試行検証
+func TestVerificationWorkspaceRepositoryCreateWorkspaceRecoversAfterCleanupFailure(t *testing.T) {
+	profile := verificationWorkspaceProfile(t, domain.DBTypeMySQL)
+	workspaceExists := false
+	copyFailed := false
+	cleanupFailed := false
+	repository := &VerificationWorkspaceRepository{
+		credentials: verificationWorkspaceCredentialsStub{
+			password: "secret",
+			found:    true,
+		},
+		open: func(string, string) (*sql.DB, error) {
+			return openVerificationScenarioTestDatabase(t, "workspace-cleanup-retry", verificationScenarioDatabaseScript{
+				query: func(query string) (driver.Rows, error) {
+					if strings.Contains(query, "information_schema.key_column_usage") {
+						return verificationForeignKeyRows(), nil
+					}
+					if strings.Contains(query, "information_schema.schemata") {
+						return &verificationScenarioTestRows{
+							columns: []string{"exists"},
+							values:  [][]driver.Value{{workspaceExists}},
+						}, nil
+					}
+					if workspaceExists && !copyFailed {
+						return &verificationScenarioTestRows{
+							columns: []string{"table_name"},
+							values:  [][]driver.Value{{"source_table"}},
+						}, nil
+					}
+
+					return &verificationScenarioTestRows{columns: []string{"table_name"}}, nil
+				},
+				exec: func(statement string) (driver.Result, error) {
+					switch {
+					case strings.HasPrefix(statement, "CREATE DATABASE"):
+						workspaceExists = true
+					case strings.HasPrefix(statement, "CREATE TABLE"):
+						copyFailed = true
+
+						return nil, errors.New("copy failed")
+					case strings.HasPrefix(statement, "DROP DATABASE") && copyFailed && !cleanupFailed:
+						cleanupFailed = true
+
+						return nil, errors.New("cleanup failed")
+					case strings.HasPrefix(statement, "DROP DATABASE"):
+						workspaceExists = false
+					}
+
+					return driver.RowsAffected(1), nil
+				},
+			}), nil
+		},
+	}
+
+	err := repository.CreateWorkspace(context.Background(), profile, "db_checker_v_profile_scenario")
+	if got := fmt.Sprint(err); got != "cleanup verification workspace" {
+		t.Errorf("CreateWorkspace() error = %q, want %q", got, "cleanup verification workspace")
+	}
+	if !workspaceExists {
+		t.Error("workspace exists after cleanup failure = false, want true")
+	}
+	if err := repository.CreateWorkspace(context.Background(), profile, "db_checker_v_profile_scenario"); err != nil {
+		t.Fatalf("CreateWorkspace() retry error = %v", err)
+	}
+	if !workspaceExists {
+		t.Error("workspace exists after retry = false, want true")
+	}
+}
+
+// 検証namespace存在確認検証
+func TestVerificationNamespaceExists(t *testing.T) {
+	tests := []struct {
+		name      string
+		dbType    domain.DBType
+		queryErr  error
+		exists    bool
+		wantError bool
+	}{
+		{
+			name:   "MySQL namespaceを取得する",
+			dbType: domain.DBTypeMySQL,
+			exists: true,
+		},
+		{
+			name:   "PostgreSQL namespaceを取得する",
+			dbType: domain.DBTypePostgres,
+			exists: true,
+		},
+		{
+			name:      "問い合わせ失敗を返す",
+			dbType:    domain.DBTypeMySQL,
+			queryErr:  errors.New("query failed"),
+			wantError: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := openVerificationScenarioTestDatabase(t, "workspace-exists-"+tt.name, verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					if tt.queryErr != nil {
+						return nil, tt.queryErr
+					}
+
+					return &verificationScenarioTestRows{
+						columns: []string{"exists"},
+						values:  [][]driver.Value{{tt.exists}},
+					}, nil
+				},
+			})
+			defer database.Close()
+
+			got, err := verificationNamespaceExists(context.Background(), database, tt.dbType, "db_checker_v_profile_scenario")
+			if (err != nil) != tt.wantError {
+				t.Fatalf("verificationNamespaceExists() error = %v, want error %v", err, tt.wantError)
+			}
+			if !tt.wantError && got != tt.exists {
+				t.Errorf("verificationNamespaceExists() = %v, want %v", got, tt.exists)
+			}
+		})
+	}
+}
+
+// 検証外部キー取得と外部namespace判定検証
+func TestVerificationForeignKeys(t *testing.T) {
+	tests := []struct {
+		name         string
+		dbType       domain.DBType
+		sourceName   string
+		rows         *verificationScenarioTestRows
+		want         []verificationForeignKey
+		wantExternal bool
+		wantError    bool
+	}{
+		{
+			name:       "MySQL同一databaseの外部キーを取得する",
+			dbType:     domain.DBTypeMySQL,
+			sourceName: "app",
+			rows:       verificationForeignKeyTestRows("app"),
+			want: []verificationForeignKey{
+				{
+					name:                "fk_child_parent",
+					tableName:           "children",
+					columns:             []string{"parent_id"},
+					referencedNamespace: "app",
+					referencedTable:     "parents",
+					referencedColumn:    []string{"id"},
+					updateRule:          "CASCADE",
+					deleteRule:          "RESTRICT",
+				},
+			},
+			wantExternal: false,
+		},
+		{
+			name:       "PostgreSQL外部schemaの外部キーを取得する",
+			dbType:     domain.DBTypePostgres,
+			sourceName: "public",
+			rows:       verificationForeignKeyTestRows("shared"),
+			want: []verificationForeignKey{
+				{
+					name:                "fk_child_parent",
+					tableName:           "children",
+					columns:             []string{"parent_id"},
+					referencedNamespace: "shared",
+					referencedTable:     "parents",
+					referencedColumn:    []string{"id"},
+					updateRule:          "CASCADE",
+					deleteRule:          "RESTRICT",
+				},
+			},
+			wantExternal: true,
+		},
+		{
+			name:       "外部キー行の読取失敗を返す",
+			dbType:     domain.DBTypeMySQL,
+			sourceName: "app",
+			rows: &verificationScenarioTestRows{
+				columns: verificationForeignKeyRows().columns,
+				values: [][]driver.Value{
+					{
+						nil,
+						"children",
+						"parent_id",
+						int64(1),
+						"app",
+						"parents",
+						"id",
+						"CASCADE",
+						"RESTRICT",
+					},
+				},
+			},
+			wantExternal: false,
+			wantError:    true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := openVerificationScenarioTestDatabase(t, "workspace-foreign-keys-"+tt.name, verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					return tt.rows, nil
+				},
+			})
+			defer database.Close()
+
+			got, err := verificationForeignKeys(context.Background(), database, tt.dbType, tt.sourceName)
+			if tt.wantError {
+				if err == nil {
+					t.Error("verificationForeignKeys() error = nil, want error")
+				}
+
+				return
+			}
+			if err != nil {
+				t.Fatalf("verificationForeignKeys() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("verificationForeignKeys() = %#v, want %#v", got, tt.want)
+			}
+			if gotExternal := hasExternalVerificationForeignKey(got, tt.sourceName); gotExternal != tt.wantExternal {
+				t.Errorf("hasExternalVerificationForeignKey() = %v, want %v", gotExternal, tt.wantExternal)
+			}
+		})
+	}
+}
+
+// 検証構造複製補助関数の行読取・DDL失敗検証
+func TestVerificationWorkspaceStructureHelpersFailures(t *testing.T) {
+	tests := []struct {
+		name   string
+		run    func(*sql.DB) error
+		script verificationScenarioDatabaseScript
+	}{
+		{
+			name: "テーブル名行の読取失敗を返す",
+			run: func(database *sql.DB) error {
+				_, err := verificationTableNames(context.Background(), database, domain.DBTypeMySQL, "app")
+
+				return err
+			},
+			script: verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					return &verificationScenarioTestRows{
+						columns: []string{"table_name"},
+						values: [][]driver.Value{
+							{nil},
+						},
+					}, nil
+				},
+			},
+		},
+		{
+			name: "外部キー追加失敗を返す",
+			run: func(database *sql.DB) error {
+				return addVerificationForeignKeys(context.Background(), database, domain.DBTypeMySQL, "workspace", []verificationForeignKey{
+					{
+						name:             "fk_child_parent",
+						tableName:        "children",
+						columns:          []string{"parent_id"},
+						referencedTable:  "parents",
+						referencedColumn: []string{"id"},
+						updateRule:       "CASCADE",
+						deleteRule:       "RESTRICT",
+					},
+				})
+			},
+			script: verificationScenarioDatabaseScript{
+				exec: func(string) (driver.Result, error) {
+					return nil, errors.New("add foreign key failed")
+				},
+			},
+		},
+		{
+			name: "PostgreSQL sequence行の読取失敗を返す",
+			run: func(database *sql.DB) error {
+				_, err := postgresVerificationSequences(context.Background(), database, "public")
+
+				return err
+			},
+			script: verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					return &verificationScenarioTestRows{
+						columns: []string{
+							"sequencename",
+							"data_type",
+							"start_value",
+							"min_value",
+							"max_value",
+							"increment_by",
+							"cycle",
+							"cache_size",
+						},
+						values: [][]driver.Value{
+							{
+								nil,
+								"bigint",
+								"1",
+								"1",
+								"9223372036854775807",
+								"1",
+								false,
+								"1",
+							},
+						},
+					}, nil
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := openVerificationScenarioTestDatabase(t, "workspace-structure-helper-"+tt.name, tt.script)
+			defer database.Close()
+
+			if err := tt.run(database); err == nil {
+				t.Errorf("%s error = nil, want error", tt.name)
+			}
+		})
+	}
+}
+
+// 外部namespace参照時のworkspace作成拒否検証
+func TestVerificationWorkspaceRepositoryCreateWorkspaceRejectsExternalForeignKey(t *testing.T) {
+	tests := []struct {
+		name       string
+		dbType     domain.DBType
+		sourceName string
+	}{
+		{
+			name:       "MySQL外部database参照を拒否する",
+			dbType:     domain.DBTypeMySQL,
+			sourceName: "external_database",
+		},
+		{
+			name:       "PostgreSQL外部schema参照を拒否する",
+			dbType:     domain.DBTypePostgres,
+			sourceName: "external_schema",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			executed := false
+			repository := &VerificationWorkspaceRepository{
+				credentials: verificationWorkspaceCredentialsStub{
+					password: "secret",
+					found:    true,
+				},
+				open: func(string, string) (*sql.DB, error) {
+					return openVerificationScenarioTestDatabase(t, "workspace-external-foreign-key-"+tt.name, verificationScenarioDatabaseScript{
+						query: func(string) (driver.Rows, error) {
+							return verificationForeignKeyTestRows(tt.sourceName), nil
+						},
+						exec: func(string) (driver.Result, error) {
+							executed = true
+
+							return driver.RowsAffected(1), nil
+						},
+					}), nil
+				},
+			}
+
+			err := repository.CreateWorkspace(context.Background(), verificationWorkspaceProfile(t, tt.dbType), "db_checker_v_profile_scenario")
+			if got := fmt.Sprint(err); got != "verification workspace has an external foreign key" {
+				t.Errorf("CreateWorkspace() error = %q, want %q", got, "verification workspace has an external foreign key")
+			}
+			if executed {
+				t.Error("workspace statement executed = true, want false")
+			}
+		})
+	}
+}
+
+// 検証外部キー行生成
+func verificationForeignKeyTestRows(referencedNamespace string) *verificationScenarioTestRows {
+	return &verificationScenarioTestRows{
+		columns: []string{
+			"constraint_name",
+			"table_name",
+			"column_name",
+			"ordinal_position",
+			"referenced_namespace",
+			"referenced_table_name",
+			"referenced_column_name",
+			"update_rule",
+			"delete_rule",
+		},
+		values: [][]driver.Value{
+			{
+				"fk_child_parent",
+				"children",
+				"parent_id",
+				int64(1),
+				referencedNamespace,
+				"parents",
+				"id",
+				"CASCADE",
+				"RESTRICT",
+			},
+		},
+	}
+}
+
+// 検証workspace作成の内部障害検証
+func TestVerificationWorkspaceRepositoryCreateWorkspaceInternalFailures(t *testing.T) {
+	tests := []struct {
+		name      string
+		query     func(string) (driver.Rows, error)
+		exec      func(string) (driver.Result, error)
+		wantError string
+	}{
+		{
+			name: "外部キー取得失敗を返す",
+			query: func(string) (driver.Rows, error) {
+				return nil, errors.New("foreign key query failed")
+			},
+			wantError: "inspect verification workspace foreign keys",
+		},
+		{
+			name: "workspace存在確認失敗を返す",
+			query: func(query string) (driver.Rows, error) {
+				if strings.Contains(query, "information_schema.key_column_usage") {
+					return verificationForeignKeyRows(), nil
+				}
+
+				return nil, errors.New("namespace query failed")
+			},
+			wantError: "recover verification workspace",
+		},
+		{
+			name: "既存workspace削除失敗を返す",
+			query: func(query string) (driver.Rows, error) {
+				if strings.Contains(query, "information_schema.key_column_usage") {
+					return verificationForeignKeyRows(), nil
+				}
+
+				return verificationScenarioExistsRows(true), nil
+			},
+			exec: func(string) (driver.Result, error) {
+				return nil, errors.New("delete failed")
+			},
+			wantError: "recover verification workspace",
+		},
+		{
+			name: "構造複製失敗後に補償削除する",
+			query: func(query string) (driver.Rows, error) {
+				switch {
+				case strings.Contains(query, "information_schema.key_column_usage"):
+					return verificationForeignKeyRows(), nil
+				case strings.Contains(query, "information_schema.schemata"):
+					return verificationScenarioExistsRows(false), nil
+				default:
+					return nil, errors.New("table query failed")
+				}
+			},
+			exec: func(string) (driver.Result, error) {
+				return driver.RowsAffected(1), nil
+			},
+			wantError: "copy verification workspace structure",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := &VerificationWorkspaceRepository{
+				credentials: verificationWorkspaceCredentialsStub{
+					password: "secret",
+					found:    true,
+				},
+				open: func(string, string) (*sql.DB, error) {
+					return openVerificationScenarioTestDatabase(t, "workspace-internal-failure-"+tt.name, verificationScenarioDatabaseScript{
+						query: tt.query,
+						exec:  tt.exec,
+					}), nil
+				},
+			}
+
+			err := repository.CreateWorkspace(context.Background(), verificationWorkspaceProfile(t, domain.DBTypeMySQL), "db_checker_v_profile_scenario")
+			if got := fmt.Sprint(err); got != tt.wantError {
+				t.Errorf("CreateWorkspace() error = %q, want %q", got, tt.wantError)
+			}
+		})
+	}
+}
+
+// 検証構造複製検証
+func TestCopyVerificationStructure(t *testing.T) {
+	tests := []struct {
+		name        string
+		profile     domain.Profile
+		query       func(string) (driver.Rows, error)
+		exec        func(string) (driver.Result, error)
+		foreignKeys []verificationForeignKey
+		wantError   bool
+	}{
+		{
+			name:    "MySQLテーブル取得失敗を返す",
+			profile: verificationWorkspaceProfile(t, domain.DBTypeMySQL),
+			query: func(string) (driver.Rows, error) {
+				return nil, errors.New("table query failed")
+			},
+			wantError: true,
+		},
+		{
+			name:    "PostgreSQLのテーブルとsequenceを複製する",
+			profile: verificationWorkspaceProfile(t, domain.DBTypePostgres),
+			query:   verificationPostgresCopyRows,
+			foreignKeys: []verificationForeignKey{
+				{
+					name:             "fk_children_parents",
+					tableName:        "children",
+					columns:          []string{"parent_id"},
+					referencedTable:  "parents",
+					referencedColumn: []string{"id"},
+					updateRule:       "CASCADE",
+					deleteRule:       "RESTRICT",
+				},
+			},
+		},
+		{
+			name:    "PostgreSQLテーブル作成失敗を返す",
+			profile: verificationWorkspaceProfile(t, domain.DBTypePostgres),
+			query:   verificationPostgresCopyRows,
+			exec: func(string) (driver.Result, error) {
+				return nil, errors.New("create table failed")
+			},
+			wantError: true,
+		},
+		{
+			name:    "PostgreSQLテーブル取得失敗を返す",
+			profile: verificationWorkspaceProfile(t, domain.DBTypePostgres),
+			query: func(string) (driver.Rows, error) {
+				return nil, errors.New("table query failed")
+			},
+			wantError: true,
+		},
+		{
+			name:    "PostgreSQLsequence取得失敗を返す",
+			profile: verificationWorkspaceProfile(t, domain.DBTypePostgres),
+			query: func(query string) (driver.Rows, error) {
+				if strings.Contains(query, "pg_sequences") {
+					return nil, errors.New("sequence query failed")
+				}
+
+				return verificationPostgresCopyRows(query)
+			},
+			wantError: true,
+		},
+		{
+			name:    "PostgreSQLsequence作成失敗を返す",
+			profile: verificationWorkspaceProfile(t, domain.DBTypePostgres),
+			query:   verificationPostgresCopyRows,
+			exec: func(statement string) (driver.Result, error) {
+				if strings.HasPrefix(statement, "CREATE SEQUENCE") {
+					return nil, errors.New("sequence create failed")
+				}
+
+				return driver.RowsAffected(1), nil
+			},
+			wantError: true,
+		},
+		{
+			name:    "PostgreSQLsequence既定値取得失敗を返す",
+			profile: verificationWorkspaceProfile(t, domain.DBTypePostgres),
+			query: func(query string) (driver.Rows, error) {
+				if strings.Contains(query, "pg_attrdef") {
+					return nil, errors.New("sequence default query failed")
+				}
+
+				return verificationPostgresCopyRows(query)
+			},
+			wantError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := openVerificationScenarioTestDatabase(t, "copy-verification-structure-"+tt.name, verificationScenarioDatabaseScript{
+				query: tt.query,
+				exec:  tt.exec,
+			})
+			defer database.Close()
+
+			err := copyVerificationStructure(context.Background(), database, tt.profile, "workspace", tt.foreignKeys)
+			if (err != nil) != tt.wantError {
+				t.Errorf("copyVerificationStructure() error = %v, want error %v", err, tt.wantError)
+			}
+		})
+	}
+}
+
+// PostgreSQL構造複製用行生成
+func verificationPostgresCopyRows(query string) (driver.Rows, error) {
+	switch {
+	case strings.Contains(query, "information_schema.tables"):
+		return &verificationScenarioTestRows{
+			columns: []string{"table_name"},
+			values: [][]driver.Value{
+				{"parents"},
+			},
+		}, nil
+	case strings.Contains(query, "pg_sequences"):
+		return &verificationScenarioTestRows{
+			columns: []string{
+				"sequencename",
+				"data_type",
+				"start_value",
+				"min_value",
+				"max_value",
+				"increment_by",
+				"cycle",
+				"cache_size",
+			},
+			values: [][]driver.Value{
+				{
+					"parent_sequence",
+					"bigint",
+					"1",
+					"1",
+					"9223372036854775807",
+					"1",
+					true,
+					"1",
+				},
+				{
+					"child_sequence",
+					"bigint",
+					"1",
+					"1",
+					"9223372036854775807",
+					"1",
+					false,
+					"1",
+				},
+			},
+		}, nil
+	case strings.Contains(query, "pg_attrdef"):
+		return &verificationScenarioTestRows{
+			columns: []string{
+				"table_name",
+				"column_name",
+				"sequence_name",
+			},
+			values: [][]driver.Value{
+				{
+					"parents",
+					"id",
+					"parent_sequence",
+				},
+			},
+		}, nil
+	default:
+		return nil, errors.New("unexpected query")
+	}
+}
+
+// PostgreSQL sequence既定値取得検証
+func TestPostgresVerificationSequenceDefaults(t *testing.T) {
+	tests := []struct {
+		name      string
+		rows      *verificationScenarioTestRows
+		queryErr  error
+		want      []postgresVerificationSequenceDefault
+		wantError bool
+	}{
+		{
+			name: "sequence既定値を取得する",
+			rows: &verificationScenarioTestRows{
+				columns: []string{
+					"table_name",
+					"column_name",
+					"sequence_name",
+				},
+				values: [][]driver.Value{
+					{
+						"orders",
+						"id",
+						"orders_id_seq",
+					},
+				},
+			},
+			want: []postgresVerificationSequenceDefault{
+				{
+					tableName:    "orders",
+					columnName:   "id",
+					sequenceName: "orders_id_seq",
+				},
+			},
+		},
+		{
+			name:      "問い合わせ失敗を返す",
+			queryErr:  errors.New("query failed"),
+			wantError: true,
+		},
+		{
+			name: "走査失敗を返す",
+			rows: &verificationScenarioTestRows{
+				columns: []string{
+					"table_name",
+					"column_name",
+					"sequence_name",
+				},
+				values: [][]driver.Value{
+					{
+						nil,
+						"id",
+						"orders_id_seq",
+					},
+				},
+			},
+			wantError: true,
+		},
+		{
+			name: "行取得後の失敗を返す",
+			rows: &verificationScenarioTestRows{
+				columns: []string{
+					"table_name",
+					"column_name",
+					"sequence_name",
+				},
+				nextErr: errors.New("row failed"),
+			},
+			wantError: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := openVerificationScenarioTestDatabase(t, "workspace-sequence-defaults-"+tt.name, verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					return tt.rows, tt.queryErr
+				},
+			})
+			defer database.Close()
+
+			got, err := postgresVerificationSequenceDefaults(context.Background(), database, "public")
+			if (err != nil) != tt.wantError {
+				t.Fatalf("postgresVerificationSequenceDefaults() error = %v, want error %v", err, tt.wantError)
+			}
+			if !tt.wantError && !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("postgresVerificationSequenceDefaults() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+// PostgreSQL sequence既定値複製検証
+func TestCopyPostgresSequenceDefaults(t *testing.T) {
+	tests := []struct {
+		name          string
+		queryErr      error
+		execErr       error
+		wantStatement string
+		wantError     bool
+	}{
+		{
+			name:          "workspaceのsequenceを既定値へ設定する",
+			wantStatement: `ALTER TABLE "workspace"."order""table" ALTER COLUMN "id" SET DEFAULT nextval('"workspace"."sequence''name"'::regclass)`,
+		},
+		{
+			name:      "問い合わせ失敗を返す",
+			queryErr:  errors.New("query failed"),
+			wantError: true,
+		},
+		{
+			name:      "設定失敗を返す",
+			execErr:   errors.New("exec failed"),
+			wantError: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			statement := ""
+			database := openVerificationScenarioTestDatabase(t, "workspace-copy-defaults-"+tt.name, verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					if tt.queryErr != nil {
+						return nil, tt.queryErr
+					}
+
+					return &verificationScenarioTestRows{
+						columns: []string{
+							"table_name",
+							"column_name",
+							"sequence_name",
+						},
+						values: [][]driver.Value{
+							{
+								`order"table`,
+								"id",
+								"sequence'name",
+							},
+						},
+					}, nil
+				},
+				exec: func(query string) (driver.Result, error) {
+					statement = query
+
+					if tt.execErr != nil {
+						return nil, tt.execErr
+					}
+
+					return driver.RowsAffected(1), nil
+				},
+			})
+			defer database.Close()
+
+			err := copyPostgresSequenceDefaults(context.Background(), database, "public", "workspace")
+			if (err != nil) != tt.wantError {
+				t.Fatalf("copyPostgresSequenceDefaults() error = %v, want error %v", err, tt.wantError)
+			}
+			if tt.wantStatement != "" && statement != tt.wantStatement {
+				t.Errorf("copyPostgresSequenceDefaults() statement = %q, want %q", statement, tt.wantStatement)
+			}
+		})
+	}
+}
+
 // 検証先プロファイル生成
 func verificationWorkspaceProfile(t *testing.T, dbType domain.DBType) domain.Profile {
 	t.Helper()
@@ -2775,8 +3639,35 @@ func verificationWorkspaceProfile(t *testing.T, dbType domain.DBType) domain.Pro
 func verificationWorkspaceScriptOpener(name string, execErr error) func(string, string) (*sql.DB, error) {
 	return func(string, string) (*sql.DB, error) {
 		return openVerificationScenarioTestDatabase(nil, name, verificationScenarioDatabaseScript{
+			query: func(query string) (driver.Rows, error) {
+				if strings.Contains(query, "information_schema.key_column_usage") {
+					return verificationForeignKeyRows(), nil
+				}
+
+				return &verificationScenarioTestRows{
+					columns: []string{"exists"},
+					values:  [][]driver.Value{{false}},
+				}, nil
+			},
 			exec: func(string) (driver.Result, error) { return nil, execErr },
 		}), nil
+	}
+}
+
+// 検証外部キー空行生成
+func verificationForeignKeyRows() *verificationScenarioTestRows {
+	return &verificationScenarioTestRows{
+		columns: []string{
+			"constraint_name",
+			"table_name",
+			"column_name",
+			"ordinal_position",
+			"referenced_table_schema",
+			"referenced_table_name",
+			"referenced_column_name",
+			"update_rule",
+			"delete_rule",
+		},
 	}
 }
 

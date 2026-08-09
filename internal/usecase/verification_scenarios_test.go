@@ -442,8 +442,8 @@ func TestVerificationScenarioUseCaseRestartNormalizesVerificationWorkspace(t *te
 	if gotWorkspaceName != workspaceName {
 		t.Errorf("EnterVerificationWorkspace() after restart = %q, want %q", gotWorkspaceName, workspaceName)
 	}
-	if got := afterRestartWorkspace.createCalls; got != 1 {
-		t.Errorf("CreateWorkspace() calls after restart = %d, want %d", got, 1)
+	if got := afterRestartWorkspace.createCalls; got != 0 {
+		t.Errorf("CreateWorkspace() calls after restart = %d, want %d", got, 0)
 	}
 	_, runState, runFound, err := stateRepository.GetVerificationRun(context.Background(), profile.ID, "run-1")
 	if err != nil {
@@ -2537,7 +2537,7 @@ func TestVerificationScenarioUseCaseEnterVerificationWorkspaceBoundaries(t *test
 
 			wantStates: []string{"creating"}},
 
-		{name: "inactive状態の保存失敗では外部作成しない",
+		{name: "inactive状態の復帰保存失敗では外部作成しない",
 
 			profiles: []domain.Profile{profile},
 
@@ -2555,7 +2555,7 @@ func TestVerificationScenarioUseCaseEnterVerificationWorkspaceBoundaries(t *test
 
 			wantCode: apperr.CodeScenarioStoreFailed,
 
-			wantStates: []string{"creating"}},
+			wantStates: []string{"test"}},
 
 		{name: "inactiveから開始",
 
@@ -2573,9 +2573,7 @@ func TestVerificationScenarioUseCaseEnterVerificationWorkspaceBoundaries(t *test
 
 			wantName: verificationWorkspaceName(profile.ID, "scenario-1"),
 
-			wantStates: []string{"creating",
-
-				"test"}},
+			wantStates: []string{"test"}},
 
 		{name: "初回開始",
 
