@@ -1094,3 +1094,182 @@ func TestVerificationRunPreviewHelpers(t *testing.T) {
 		})
 	}
 }
+
+// 検証実行比較算出検証
+func TestCompareVerificationRuns(t *testing.T) {
+	baseThroughput := 300.0
+	comparisonThroughput := 1000.0
+	differenceThroughput := 700.0
+	tests := []struct {
+		name       string
+		base       VerificationRun
+		comparison VerificationRun
+		want       VerificationRunComparison
+		wantErr    error
+	}{
+		{
+			name: "投入量と有効計測値および観測を比較する",
+			base: VerificationRun{
+				RunID:      "run-base",
+				ScenarioID: "scenario-1",
+				PhaseCounts: []VerificationRunPhaseCount{
+					{
+						Phase:     "insert",
+						Succeeded: 3,
+					},
+					{
+						Phase:     "measure",
+						Succeeded: 9,
+					},
+				},
+				Measurements: []VerificationRunMeasurement{
+					{
+						ElapsedMilliseconds: 10,
+					},
+					{
+						ElapsedMilliseconds: 20,
+						Failed:              true,
+					},
+				},
+				Observations: []VerificationRunObservation{
+					{
+						Kind:    "base",
+						Message: "基準の観測",
+					},
+				},
+			},
+			comparison: VerificationRun{
+				RunID:      "run-comparison",
+				ScenarioID: "scenario-1",
+				PhaseCounts: []VerificationRunPhaseCount{
+					{
+						Phase:     "insert",
+						Succeeded: 6,
+					},
+					{
+						Phase:     "insert",
+						Succeeded: 4,
+					},
+				},
+				Measurements: []VerificationRunMeasurement{
+					{
+						ElapsedMilliseconds: 10,
+					},
+				},
+				Observations: []VerificationRunObservation{
+					{
+						Kind:    "comparison",
+						Message: "比較対象の観測",
+					},
+				},
+			},
+			want: VerificationRunComparison{
+				Base: VerificationRunComparisonValue{
+					RunID:               "run-base",
+					InsertedRows:        3,
+					ElapsedMilliseconds: 10,
+					Throughput:          &baseThroughput,
+					Observations: []VerificationRunObservation{
+						{
+							Kind:    "base",
+							Message: "基準の観測",
+						},
+					},
+				},
+				Comparison: VerificationRunComparisonValue{
+					RunID:               "run-comparison",
+					InsertedRows:        10,
+					ElapsedMilliseconds: 10,
+					Throughput:          &comparisonThroughput,
+					Observations: []VerificationRunObservation{
+						{
+							Kind:    "comparison",
+							Message: "比較対象の観測",
+						},
+					},
+				},
+				Difference: VerificationRunComparisonDifference{
+					InsertedRows:        7,
+					ElapsedMilliseconds: 0,
+					Throughput:          &differenceThroughput,
+				},
+			},
+		},
+		{
+			name: "elapsedが0ではthroughputを返さない",
+			base: VerificationRun{
+				RunID:      "run-base",
+				ScenarioID: "scenario-1",
+			},
+			comparison: VerificationRun{
+				RunID:      "run-comparison",
+				ScenarioID: "scenario-1",
+			},
+			want: VerificationRunComparison{
+				Base: VerificationRunComparisonValue{
+					RunID:        "run-base",
+					Observations: []VerificationRunObservation{},
+				},
+				Comparison: VerificationRunComparisonValue{
+					RunID:        "run-comparison",
+					Observations: []VerificationRunObservation{},
+				},
+				Difference: VerificationRunComparisonDifference{},
+			},
+		},
+		{
+			name: "同じrunを拒否する",
+			base: VerificationRun{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+			},
+			comparison: VerificationRun{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+			},
+			wantErr: ErrInvalidVerificationRunComparison,
+		},
+		{
+			name: "別シナリオを拒否する",
+			base: VerificationRun{
+				RunID:      "run-base",
+				ScenarioID: "scenario-1",
+			},
+			comparison: VerificationRun{
+				RunID:      "run-comparison",
+				ScenarioID: "scenario-2",
+			},
+			wantErr: ErrInvalidVerificationRunComparison,
+		},
+		{
+			name: "空の識別子を拒否する",
+			base: VerificationRun{
+				ScenarioID: "scenario-1",
+			},
+			comparison: VerificationRun{
+				RunID:      "run-comparison",
+				ScenarioID: "scenario-1",
+			},
+			wantErr: ErrInvalidVerificationRunComparison,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := CompareVerificationRuns(tt.base, tt.comparison)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Errorf("CompareVerificationRuns() error = %v, want %v", err, tt.wantErr)
+				}
+
+				return
+			}
+			if err != nil {
+				t.Fatalf("CompareVerificationRuns() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("CompareVerificationRuns() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
