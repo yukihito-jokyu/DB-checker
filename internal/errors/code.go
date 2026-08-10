@@ -30,6 +30,7 @@ const (
 	CodeScenarioNotFound            Code = "SCENARIO_NOT_FOUND"
 	CodeScenarioBusy                Code = "SCENARIO_BUSY"
 	CodeVerificationNamespaceFailed Code = "VERIFICATION_NAMESPACE_FAILED"
+	CodeVerificationRunFailed       Code = "VERIFICATION_RUN_FAILED"
 	CodePrimaryKeyRequired          Code = "PRIMARY_KEY_REQUIRED"
 	CodeOperationTimeout            Code = "OPERATION_TIMEOUT"
 	CodeOperationCanceled           Code = "OPERATION_CANCELED"
@@ -67,6 +68,7 @@ var defaultMessages = map[Code]message{ // #nosec G101 -- 利用者向けエラ�
 	CodeScenarioNotFound:            "検証シナリオが見つかりません",
 	CodeScenarioBusy:                "検証シナリオは使用中です",
 	CodeVerificationNamespaceFailed: "検証用データベースの準備に失敗しました",
+	CodeVerificationRunFailed:       "検証シナリオの実行に失敗しました",
 	CodePrimaryKeyRequired:          "主対象には一意な生成規則が必要です",
 	CodeOperationTimeout:            "処理がタイムアウトしました",
 	CodeOperationCanceled:           "処理がキャンセルされました",
