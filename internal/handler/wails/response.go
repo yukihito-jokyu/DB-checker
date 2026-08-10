@@ -46,6 +46,17 @@ type VerificationScenarioSummaryResponse struct {
 	UpdatedAt    string `json:"updatedAt"`
 }
 
+type ExecuteWorkspaceSQLRequest struct {
+	SQL string `json:"sql"`
+}
+type SQLExecutionResponse struct {
+	Columns             []string `json:"columns"`
+	Rows                [][]any  `json:"rows"`
+	AffectedRows        int64    `json:"affectedRows"`
+	ElapsedMilliseconds int64    `json:"elapsedMilliseconds"`
+	Truncated           bool     `json:"truncated"`
+}
+
 type VerificationRunSummaryResponse struct {
 	RunID string `json:"runId"`
 	State string `json:"state"`

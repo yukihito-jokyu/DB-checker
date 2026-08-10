@@ -33,6 +33,9 @@ const (
 	CodePrimaryKeyRequired          Code = "PRIMARY_KEY_REQUIRED"
 	CodeOperationTimeout            Code = "OPERATION_TIMEOUT"
 	CodeOperationCanceled           Code = "OPERATION_CANCELED"
+	CodeSQLRejected                 Code = "SQL_REJECTED"
+	CodeSQLExecutionFailed          Code = "SQL_EXECUTION_FAILED"
+	CodeLocalDatabaseRequired       Code = "LOCAL_DATABASE_REQUIRED"
 	CodeUnexpected                  Code = "UNEXPECTED"
 )
 
@@ -66,5 +69,8 @@ var defaultMessages = map[Code]message{ // #nosec G101 -- 利用者向けエラ�
 	CodePrimaryKeyRequired:          "主対象には一意な生成規則が必要です",
 	CodeOperationTimeout:            "処理がタイムアウトしました",
 	CodeOperationCanceled:           "処理がキャンセルされました",
+	CodeSQLRejected:                 "この SQL は実行できません",
+	CodeSQLExecutionFailed:          "SQL の実行に失敗しました",
+	CodeLocalDatabaseRequired:       "ローカルのデータベース接続だけを利用できます",
 	CodeUnexpected:                  "予期しないエラーが発生しました",
 }

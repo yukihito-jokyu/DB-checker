@@ -42,6 +42,10 @@ export function EnterVerificationWorkspace(arg1) {
   return window['go']['wails']['AppHandler']['EnterVerificationWorkspace'](arg1);
 }
 
+export function ExecuteWorkspaceSQL(arg1) {
+  return window['go']['wails']['AppHandler']['ExecuteWorkspaceSQL'](arg1);
+}
+
 export function ExitVerificationWorkspace() {
   return window['go']['wails']['AppHandler']['ExitVerificationWorkspace']();
 }
