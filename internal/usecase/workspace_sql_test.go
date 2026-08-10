@@ -25,6 +25,8 @@ type workspaceSQLRepositoryStub struct {
 	stateExists   bool
 	stateErr      error
 	executeErr    error
+	explainPlan   string
+	explainErr    error
 }
 
 // 接続プロファイル取得
@@ -52,6 +54,13 @@ func (s *workspaceSQLRepositoryStub) ExecuteWorkspaceSQL(_ context.Context, _ do
 	s.executedName = workspaceName
 
 	return domain.WorkspaceSQLResult{}, s.executeErr
+}
+
+// ワークスペース実行計画取得
+func (s *workspaceSQLRepositoryStub) ExplainWorkspaceSQL(_ context.Context, _ domain.Profile, _ string, workspaceName, _ string) (string, error) {
+	s.executedName = workspaceName
+
+	return s.explainPlan, s.explainErr
 }
 
 // 現在モード別ワークスペースSQL実行
@@ -103,6 +112,242 @@ func TestWorkspaceSQLUseCaseExecuteSQL(t *testing.T) {
 			}
 			if got := repository.executedName; got != tt.wantName {
 				t.Errorf("workspaceName = %q, want %q", got, tt.wantName)
+			}
+		})
+	}
+}
+
+// 現在モード別ワークスペース実行計画取得
+func TestWorkspaceSQLUseCaseExplainSQL(t *testing.T) {
+	activeID := "profile-1"
+	profile := domain.Profile{
+		ID:       activeID,
+		DBType:   domain.DBTypeMySQL,
+		Host:     "127.0.0.1",
+		Database: "workspace",
+	}
+	tests := []struct {
+		name          string
+		query         string
+		currentActive bool
+		workspaceName string
+		wantName      string
+		wantCode      apperr.Code
+	}{
+		{
+			name:     "normal modeのSELECT計画を取得する",
+			query:    "SELECT * FROM users",
+			wantName: "",
+		},
+		{
+			name:          "test modeのSELECT計画を取得する",
+			query:         "SELECT * FROM users",
+			currentActive: true,
+			workspaceName: "verification_case",
+			wantName:      "verification_case",
+		},
+		{
+			name:     "更新SQLを拒否する",
+			query:    "DELETE FROM users",
+			wantCode: apperr.CodeSQLRejected,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := &workspaceSQLRepositoryStub{
+				profiles:      []domain.Profile{profile},
+				activeID:      &activeID,
+				credentialOK:  true,
+				currentActive: tt.currentActive,
+				currentID:     "scenario-1",
+				state:         "test",
+				name:          tt.workspaceName,
+				stateExists:   true,
+				explainPlan:   `{"query_block":{"table":{"table_name":"users","access_type":"ALL"}}}`,
+			}
+			plan, err := NewWorkspaceSQLUseCase(repository).ExplainSQL(context.Background(), tt.query)
+			if tt.wantCode != "" {
+				appErr := apperr.As(err)
+				if appErr == nil {
+					t.Fatal("ExplainSQL() error = nil, want app error")
+				}
+				if got := appErr.Code; got != tt.wantCode {
+					t.Errorf("Code = %q, want %q", got, tt.wantCode)
+				}
+
+				return
+			}
+			if err != nil {
+				t.Fatalf("ExplainSQL() error = %v, want nil", err)
+			}
+			if got := repository.executedName; got != tt.wantName {
+				t.Errorf("workspaceName = %q, want %q", got, tt.wantName)
+			}
+			if len(plan.Nodes) != 1 {
+				t.Errorf("Nodes length = %d, want 1", len(plan.Nodes))
+			}
+		})
+	}
+}
+
+// 実行計画取得エラー分類
+func TestWorkspaceSQLUseCaseExplainSQLErrorClassification(t *testing.T) {
+	activeID := "profile-1"
+	profile := domain.Profile{
+		ID:       activeID,
+		DBType:   domain.DBTypeMySQL,
+		Host:     "127.0.0.1",
+		Database: "workspace",
+	}
+	postgresProfile := profile
+	postgresProfile.DBType = domain.DBTypePostgres
+	postgresProfile.Schema = "public"
+	loadErr := errors.New("load failed")
+	explainErr := errors.New("explain failed")
+	tests := []struct {
+		name       string
+		repository *workspaceSQLRepositoryStub
+		query      string
+		wantCode   apperr.Code
+		wantErr    error
+	}{
+		{
+			name: "プロファイル読込失敗をそのまま返す",
+			repository: &workspaceSQLRepositoryStub{
+				profilesErr: loadErr,
+			},
+			query:   "SELECT 1",
+			wantErr: loadErr,
+		},
+		{
+			name: "アクティブプロファイル未選択を返す",
+			repository: &workspaceSQLRepositoryStub{
+				profiles: []domain.Profile{profile},
+			},
+			query:    "SELECT 1",
+			wantCode: apperr.CodeProfileNotFound,
+		},
+		{
+			name: "アクティブプロファイル未検出を返す",
+			repository: &workspaceSQLRepositoryStub{
+				activeID: &activeID,
+			},
+			query:    "SELECT 1",
+			wantCode: apperr.CodeProfileNotFound,
+		},
+		{
+			name: "リモートプロファイルを拒否する",
+			repository: &workspaceSQLRepositoryStub{
+				profiles: []domain.Profile{{
+					ID:   activeID,
+					Host: "192.0.2.1",
+				}},
+				activeID: &activeID,
+			},
+			query:    "SELECT 1",
+			wantCode: apperr.CodeLocalDatabaseRequired,
+		},
+		{
+			name: "資格情報未取得を計画取得失敗へ変換する",
+			repository: &workspaceSQLRepositoryStub{
+				profiles: []domain.Profile{profile},
+				activeID: &activeID,
+			},
+			query:    "SELECT 1",
+			wantCode: apperr.CodePlanLoadFailed,
+		},
+		{
+			name: "ワークスペース読込失敗を計画取得失敗へ変換する",
+			repository: &workspaceSQLRepositoryStub{
+				profiles:     []domain.Profile{profile},
+				activeID:     &activeID,
+				credentialOK: true,
+				currentErr:   errors.New("workspace failed"),
+			},
+			query:    "SELECT 1",
+			wantCode: apperr.CodePlanLoadFailed,
+		},
+		{
+			name: "不正な検証ワークスペースを計画取得失敗へ変換する",
+			repository: &workspaceSQLRepositoryStub{
+				profiles:      []domain.Profile{profile},
+				activeID:      &activeID,
+				credentialOK:  true,
+				currentActive: true,
+				currentID:     "scenario-1",
+				state:         "normal",
+				stateExists:   true,
+			},
+			query:    "SELECT 1",
+			wantCode: apperr.CodePlanLoadFailed,
+		},
+		{
+			name: "キャンセルをコンテキストエラーへ変換する",
+			repository: &workspaceSQLRepositoryStub{
+				profiles:     []domain.Profile{profile},
+				activeID:     &activeID,
+				credentialOK: true,
+				explainErr:   context.Canceled,
+			},
+			query:    "SELECT 1",
+			wantCode: apperr.CodeOperationCanceled,
+		},
+		{
+			name: "実行計画取得失敗を安全なエラーへ変換する",
+			repository: &workspaceSQLRepositoryStub{
+				profiles:     []domain.Profile{profile},
+				activeID:     &activeID,
+				credentialOK: true,
+				explainErr:   explainErr,
+			},
+			query:    "SELECT 1",
+			wantCode: apperr.CodePlanLoadFailed,
+		},
+		{
+			name: "不正な計画を計画取得失敗へ変換する",
+			repository: &workspaceSQLRepositoryStub{
+				profiles:     []domain.Profile{profile},
+				activeID:     &activeID,
+				credentialOK: true,
+				explainPlan:  "invalid",
+			},
+			query:    "SELECT 1",
+			wantCode: apperr.CodePlanLoadFailed,
+		},
+		{
+			name: "PostgreSQLのschemaを名前空間に利用する",
+			repository: &workspaceSQLRepositoryStub{
+				profiles:     []domain.Profile{postgresProfile},
+				activeID:     &activeID,
+				credentialOK: true,
+				explainPlan:  `[{"Plan":{"Node Type":"Result"}}]`,
+			},
+			query: "SELECT 1",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewWorkspaceSQLUseCase(tt.repository).ExplainSQL(context.Background(), tt.query)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Errorf("ExplainSQL() error = %v, want %v", err, tt.wantErr)
+				}
+
+				return
+			}
+			appErr := apperr.As(err)
+			if gotFound := appErr != nil; gotFound != (tt.wantCode != "") {
+				t.Fatalf("app error found = %v, want %v", gotFound, tt.wantCode != "")
+			}
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Errorf("ExplainSQL() error = %v, want nil", err)
+				}
+
+				return
+			}
+			if got := appErr.Code; got != tt.wantCode {
+				t.Errorf("Code = %q, want %q", got, tt.wantCode)
 			}
 		})
 	}

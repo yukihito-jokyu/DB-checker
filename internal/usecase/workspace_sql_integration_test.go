@@ -43,6 +43,11 @@ func (r workspaceSQLIntegrationRepository) ExecuteWorkspaceSQL(ctx context.Conte
 	return r.AppRepository.ExecuteWorkspaceSQL(ctx, profile, credential, workspaceName, query, kind)
 }
 
+// ワークスペース実行計画取得
+func (r workspaceSQLIntegrationRepository) ExplainWorkspaceSQL(ctx context.Context, profile domain.Profile, credential, workspaceName, query string) (string, error) {
+	return r.AppRepository.ExplainWorkspaceSQL(ctx, profile, credential, workspaceName, query)
+}
+
 // ワークスペースSQL実行結合検証
 func TestWorkspaceSQLUseCaseExecuteSQLIntegration(t *testing.T) {
 	targets, err := db.TargetsFromEnv()
@@ -145,6 +150,127 @@ func TestWorkspaceSQLUseCaseExecuteSQLIntegration(t *testing.T) {
 			workspaceSQLIntegrationSelectLimits(t, useCase, database, target.Kind, workspaceName)
 		})
 	}
+}
+
+// ワークスペース実行計画取得結合検証
+func TestWorkspaceSQLUseCaseExplainSQLIntegration(t *testing.T) {
+	targets, err := db.TargetsFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range targets {
+		t.Run(string(target.Kind), func(t *testing.T) {
+			ctx := context.Background()
+			appRepository, profile, _ := integrationInspectionRepository(t, target)
+			if target.Kind == db.MySQL {
+				adminConfig, parseErr := mysql.ParseDSN(target.AdminDSN)
+				if parseErr != nil {
+					t.Fatalf("mysql.ParseDSN() error = %v", parseErr)
+				}
+				profile.User = adminConfig.User
+				activeID := profile.ID
+				if err := appRepository.SaveProfiles([]domain.Profile{profile}, &activeID); err != nil {
+					t.Fatalf("SaveProfiles() error = %v", err)
+				}
+				if err := appRepository.SetCredential(profile.ID, adminConfig.Passwd); err != nil {
+					t.Fatalf("SetCredential() error = %v", err)
+				}
+			}
+			states := repository.NewSQLiteVerificationScenarioRepository(t.TempDir())
+			if err := states.Initialize(ctx); err != nil {
+				t.Fatalf("Initialize() error = %v", err)
+			}
+			scenario, err := domain.NewVerificationScenario("scenario", "計画結合検証", "workspace_plan", []byte(`{}`), nil, time.Now().UTC(), time.Now().UTC())
+			if err != nil {
+				t.Fatalf("NewVerificationScenario() error = %v", err)
+			}
+			if err := states.CreateVerificationScenario(ctx, profile.ID, scenario); err != nil {
+				t.Fatalf("CreateVerificationScenario() error = %v", err)
+			}
+			adapter := workspaceSQLIntegrationRepository{
+				integrationAppRepository: appRepository,
+				states:                   states,
+			}
+			useCase := NewWorkspaceSQLUseCase(adapter)
+			tableName := fmt.Sprintf("workspace_plan_%d", time.Now().UnixNano())
+			workspaceName := fmt.Sprintf("verification_plan_%d", time.Now().UnixNano())
+			database := integrationDatabase(t, target)
+			if target.Kind == db.MySQL {
+				database.Close()
+				adminConfig, parseErr := mysql.ParseDSN(target.AdminDSN)
+				if parseErr != nil {
+					t.Fatalf("mysql.ParseDSN() error = %v", parseErr)
+				}
+				adminConfig.DBName = profile.Database
+				var openErr error
+				database, openErr = sql.Open(target.DriverName, adminConfig.FormatDSN())
+				if openErr != nil {
+					t.Fatalf("sql.Open() error = %v", openErr)
+				}
+			}
+			t.Cleanup(func() { database.Close() })
+			t.Cleanup(func() { workspaceSQLIntegrationCleanup(t, database, target.Kind, workspaceName, tableName) })
+			workspaceSQLIntegrationSeed(t, database, target.Kind, tableName)
+
+			query := "SELECT id, value FROM " + workspaceSQLIntegrationQuote(target.Kind, tableName) + " WHERE id = 1"
+			workspaceSQLIntegrationAssertPlan(t, useCase, query)
+
+			workspaceRepository := repository.NewVerificationWorkspaceRepository(appRepository)
+			if err := workspaceRepository.CreateWorkspace(ctx, profile, workspaceName); err != nil {
+				t.Fatalf("CreateWorkspace() error = %v", err)
+			}
+			if err := states.SaveVerificationWorkspace(ctx, profile.ID, "scenario", workspaceName, "test"); err != nil {
+				t.Fatalf("SaveVerificationWorkspace() error = %v", err)
+			}
+			if err := states.SaveCurrentVerificationWorkspace(ctx, profile.ID, "scenario"); err != nil {
+				t.Fatalf("SaveCurrentVerificationWorkspace() error = %v", err)
+			}
+			if _, err := useCase.ExecuteSQL(ctx, "INSERT INTO "+workspaceSQLIntegrationQuote(target.Kind, tableName)+" (id, value) VALUES (1, 'workspace')"); err != nil {
+				t.Fatalf("test ExecuteSQL() error = %v", err)
+			}
+			workspaceSQLIntegrationAssertPlan(t, useCase, query)
+
+			for _, rejected := range []string{
+				"UPDATE " + workspaceSQLIntegrationQuote(target.Kind, tableName) + " SET value = 'updated'",
+				"CREATE TABLE rejected (id INT)",
+				"SELECT 1; SELECT 2",
+			} {
+				_, err := useCase.ExplainSQL(ctx, rejected)
+				if !apperr.IsCode(err, apperr.CodeSQLRejected) {
+					t.Errorf("ExplainSQL(%q) error = %v, want %s", rejected, err, apperr.CodeSQLRejected)
+				}
+			}
+		})
+	}
+}
+
+// 結合検証用実行計画確認
+func workspaceSQLIntegrationAssertPlan(t *testing.T, useCase *WorkspaceSQLUseCase, query string) {
+	t.Helper()
+	plan, err := useCase.ExplainSQL(context.Background(), query)
+	if err != nil {
+		t.Fatalf("ExplainSQL() error = %v", err)
+	}
+	if len(plan.Nodes) == 0 {
+		t.Fatal("Nodes length = 0, want at least 1")
+	}
+	if plan.RawPlan == "" {
+		t.Error("RawPlan = empty, want database plan")
+	}
+	if executionPlanHasActualValues(plan.Nodes) {
+		t.Error("plan actual values found, want nil without EXPLAIN ANALYZE")
+	}
+}
+
+// 実行計画実測値有無
+func executionPlanHasActualValues(nodes []domain.ExecutionPlanNode) bool {
+	for _, node := range nodes {
+		if node.ActualRows != nil || node.ActualTimeMS != nil || executionPlanHasActualValues(node.Children) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // 結合検証用修飾関数拒否
