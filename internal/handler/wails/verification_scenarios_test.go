@@ -1444,14 +1444,24 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 			wantEventCount: 0,
 		},
 		{
-			name: "保存済み失敗結果を終端イベントとして発行する",
+			name: "保存済み失敗結果を安全な失敗イベントとして発行する",
 			run: domain.VerificationRun{
 				RunID:      "run-1",
 				ScenarioID: "scenario-1",
 				State:      "failed",
 			},
-			err:            apperr.New(apperr.CodeVerificationRunFailed),
+			err:            errors.New("postgres://user:password@localhost:5432/app: execution failed"),
 			wantEventName:  "verification:run:failed",
+			wantEventCount: 1,
+		},
+		{
+			name: "保存済み中断結果を終端イベントとして発行する",
+			run: domain.VerificationRun{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+				State:      "canceled",
+			},
+			wantEventName:  "verification:run:canceled",
 			wantEventCount: 1,
 		},
 	}
@@ -1460,7 +1470,8 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var eventNames []string
 			var completedEventPayloads []VerificationRunCompletedEvent
-			var eventPayloads []VerificationRunTerminalEvent
+			var failedEventPayloads []VerificationRunFailedEvent
+			var terminalEventPayloads []VerificationRunTerminalEvent
 			handler := NewAppHandler(applogger.NewWithWriter(&bytes.Buffer{}, slog.LevelDebug), config.NewStore(t.TempDir()), nil)
 			handler.eventEmitter = func(name string, payload any) {
 				eventNames = append(eventNames, name)
@@ -1469,13 +1480,14 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 
 					return
 				}
-				event, ok := payload.(VerificationRunTerminalEvent)
-				if !ok {
-					t.Errorf("event payload = %T, want VerificationRunTerminalEvent", payload)
-
-					return
+				switch event := payload.(type) {
+				case VerificationRunFailedEvent:
+					failedEventPayloads = append(failedEventPayloads, event)
+				case VerificationRunTerminalEvent:
+					terminalEventPayloads = append(terminalEventPayloads, event)
+				default:
+					t.Errorf("event payload = %T, want VerificationRunFailedEvent or VerificationRunTerminalEvent", payload)
 				}
-				eventPayloads = append(eventPayloads, event)
 			}
 
 			handler.emitVerificationRunTerminal(tt.run, tt.err)
@@ -1518,16 +1530,56 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 
 				return
 			}
-			if gotPayloadCount := len(eventPayloads); gotPayloadCount != 1 {
-				t.Fatalf("event payload count = %d, want 1", gotPayloadCount)
+			if tt.run.State != "failed" {
+				if gotPayloadCount := len(terminalEventPayloads); gotPayloadCount != 1 {
+					t.Fatalf("terminal event payload count = %d, want 1", gotPayloadCount)
+				}
+				wantPayload := VerificationRunTerminalEvent{
+					RunID:      "run-1",
+					ScenarioID: "scenario-1",
+					State:      tt.run.State,
+				}
+				if gotPayload := terminalEventPayloads[0]; gotPayload != wantPayload {
+					t.Errorf("terminal event payload = %#v, want %#v", gotPayload, wantPayload)
+				}
+
+				return
 			}
-			wantPayload := VerificationRunTerminalEvent{
+			if gotPayloadCount := len(failedEventPayloads); gotPayloadCount != 1 {
+				t.Fatalf("failed event payload count = %d, want 1", gotPayloadCount)
+			}
+			wantPayload := VerificationRunFailedEvent{
 				RunID:      "run-1",
 				ScenarioID: "scenario-1",
-				State:      tt.run.State,
+				Error: VerificationRunFailedEventError{
+					Code:    string(apperr.CodeVerificationRunFailed),
+					Message: verificationRunFailedEventMessage,
+				},
 			}
-			if gotPayload := eventPayloads[0]; gotPayload != wantPayload {
-				t.Errorf("event payload = %#v, want %#v", gotPayload, wantPayload)
+			if gotPayload := failedEventPayloads[0]; gotPayload != wantPayload {
+				t.Errorf("failed event payload = %#v, want %#v", gotPayload, wantPayload)
+			}
+			payloadJSON, err := json.Marshal(failedEventPayloads[0])
+			if err != nil {
+				t.Fatalf("json.Marshal(failed event payload) error = %v", err)
+			}
+			var gotPayloadMap map[string]any
+			if err := json.Unmarshal(payloadJSON, &gotPayloadMap); err != nil {
+				t.Fatalf("json.Unmarshal(failed event payload) error = %v", err)
+			}
+			wantPayloadMap := map[string]any{
+				"runId":      "run-1",
+				"scenarioId": "scenario-1",
+				"error": map[string]any{
+					"code":    string(apperr.CodeVerificationRunFailed),
+					"message": verificationRunFailedEventMessage,
+				},
+			}
+			if !reflect.DeepEqual(gotPayloadMap, wantPayloadMap) {
+				t.Errorf("failed event JSON payload = %#v, want %#v", gotPayloadMap, wantPayloadMap)
+			}
+			if strings.Contains(string(payloadJSON), "postgres://user:password@localhost:5432/app") {
+				t.Errorf("failed event JSON payload contains sensitive error = %s", payloadJSON)
 			}
 		})
 	}
