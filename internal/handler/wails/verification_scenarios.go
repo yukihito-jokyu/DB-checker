@@ -274,6 +274,11 @@ func (h *AppHandler) emitVerificationRunTerminal(run domain.VerificationRun, err
 
 		return
 	}
+	if run.State == "succeeded" {
+		h.emitEvent("verification:run:completed", VerificationRunCompletedEvent{RunID: run.RunID, ScenarioID: run.ScenarioID})
+
+		return
+	}
 
 	h.emitEvent("verification:run:"+run.State, VerificationRunTerminalEvent{RunID: run.RunID, ScenarioID: run.ScenarioID, State: run.State})
 }
