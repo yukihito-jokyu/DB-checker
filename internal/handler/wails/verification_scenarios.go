@@ -228,6 +228,11 @@ func (h *AppHandler) StartVerificationRun(scenarioID string) Response[StartVerif
 
 		return Fail[StartVerificationRunResponse](err)
 	}
+	h.emitEvent("verification:run:started", VerificationRunStartedEvent{
+		RunID:      runID,
+		ScenarioID: scenarioID,
+		Phase:      "prepared",
+	})
 
 	return OK(StartVerificationRunResponse{RunID: runID})
 }

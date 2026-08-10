@@ -977,31 +977,35 @@ func (s verificationScenarioHandlerWorkspaceStub) DeleteWorkspace(context.Contex
 func TestAppHandlerStartVerificationRun(t *testing.T) {
 	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
 	tests := []struct {
-		name       string
-		useCaseNil bool
-		repository verificationScenarioHandlerRepositoryStub
-		scenarioID string
-		wantCode   apperr.Code
-		sensitive  string
+		name          string
+		useCaseNil    bool
+		repository    verificationScenarioHandlerRepositoryStub
+		scenarioID    string
+		configureEmit bool
+		wantCode      apperr.Code
+		sensitive     string
 	}{
 		{
-			name:       "未注入ユースケースを安全な失敗で返す",
-			useCaseNil: true,
-			scenarioID: "scenario-1",
-			wantCode:   apperr.CodeScenarioStoreFailed,
+			name:          "未注入ユースケースを安全な失敗で返す",
+			useCaseNil:    true,
+			scenarioID:    "scenario-1",
+			configureEmit: true,
+			wantCode:      apperr.CodeScenarioStoreFailed,
 		},
 		{
-			name:       "空のシナリオIDを安全な失敗で返す",
-			scenarioID: "",
-			wantCode:   apperr.CodeValidationFailed,
+			name:          "空のシナリオIDを安全な失敗で返す",
+			scenarioID:    "",
+			configureEmit: true,
+			wantCode:      apperr.CodeValidationFailed,
 		},
 		{
 			name: "testモード外を安全な失敗で返す",
 			repository: verificationScenarioHandlerRepositoryStub{
 				found: true,
 			},
-			scenarioID: "scenario-1",
-			wantCode:   apperr.CodeScenarioBusy,
+			scenarioID:    "scenario-1",
+			configureEmit: true,
+			wantCode:      apperr.CodeScenarioBusy,
 		},
 		{
 			name: "現在ワークスペース取得失敗で機密情報を返さない",
@@ -1009,12 +1013,13 @@ func TestAppHandlerStartVerificationRun(t *testing.T) {
 				found:      true,
 				currentErr: errors.New("super-secret dsn=mysql://user:password@example.test/app"),
 			},
-			scenarioID: "scenario-1",
-			wantCode:   apperr.CodeScenarioStoreFailed,
-			sensitive:  "super-secret",
+			scenarioID:    "scenario-1",
+			configureEmit: true,
+			wantCode:      apperr.CodeScenarioStoreFailed,
+			sensitive:     "super-secret",
 		},
 		{
-			name: "runIDを即時返却する",
+			name: "イベント未設定でもrunIDを即時返却する",
 			repository: verificationScenarioHandlerRepositoryStub{
 				found:             true,
 				currentFound:      true,
@@ -1024,6 +1029,19 @@ func TestAppHandlerStartVerificationRun(t *testing.T) {
 				workspaceName:     "db_checker_v_779652abb5a9870348734e110b77a35b34146f2a4ad409e4",
 			},
 			scenarioID: "scenario-1",
+		},
+		{
+			name: "開始イベントを1回発行してrunIDを即時返却する",
+			repository: verificationScenarioHandlerRepositoryStub{
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: "scenario-1",
+				workspaceFound:    true,
+				workspaceState:    "test",
+				workspaceName:     "db_checker_v_779652abb5a9870348734e110b77a35b34146f2a4ad409e4",
+			},
+			scenarioID:    "scenario-1",
+			configureEmit: true,
 		},
 	}
 
@@ -1040,7 +1058,22 @@ func TestAppHandlerStartVerificationRun(t *testing.T) {
 				)
 			}
 			var output bytes.Buffer
-			handler := NewAppHandler(applogger.NewWithWriter(&output, slog.LevelDebug), config.NewStore(t.TempDir()), nil, scenarioUseCase)
+			var eventNames []string
+			var eventPayloads []VerificationRunStartedEvent
+			var eventEmitter EventEmitter
+			if tt.configureEmit {
+				eventEmitter = func(name string, payload any) {
+					eventNames = append(eventNames, name)
+					event, ok := payload.(VerificationRunStartedEvent)
+					if !ok {
+						t.Errorf("event payload = %T, want VerificationRunStartedEvent", payload)
+
+						return
+					}
+					eventPayloads = append(eventPayloads, event)
+				}
+			}
+			handler := NewAppHandlerWithUseCases(applogger.NewWithWriter(&output, slog.LevelDebug), config.NewStore(t.TempDir()), nil, scenarioUseCase, nil, eventEmitter)
 
 			got := handler.StartVerificationRun(tt.scenarioID)
 			if tt.wantCode != "" {
@@ -1059,6 +1092,9 @@ func TestAppHandlerStartVerificationRun(t *testing.T) {
 				if tt.sensitive != "" && bytes.Contains(output.Bytes(), []byte(tt.sensitive)) {
 					t.Errorf("log = %q, must not contain sensitive detail", output.String())
 				}
+				if gotEvents := len(eventNames); gotEvents != 0 {
+					t.Errorf("emitted event count = %d, want 0", gotEvents)
+				}
 
 				return
 			}
@@ -1070,6 +1106,26 @@ func TestAppHandlerStartVerificationRun(t *testing.T) {
 			}
 			if got.Data.RunID == "" {
 				t.Error("StartVerificationRun() Data.RunID = empty, want generated run ID")
+			}
+			if !tt.configureEmit {
+				return
+			}
+			if gotEvents := len(eventNames); gotEvents != 1 {
+				t.Fatalf("emitted event count = %d, want 1", gotEvents)
+			}
+			if gotEventName := eventNames[0]; gotEventName != "verification:run:started" {
+				t.Errorf("event name = %q, want %q", gotEventName, "verification:run:started")
+			}
+			if gotPayloads := len(eventPayloads); gotPayloads != 1 {
+				t.Fatalf("event payload count = %d, want 1", gotPayloads)
+			}
+			wantPayload := VerificationRunStartedEvent{
+				RunID:      got.Data.RunID,
+				ScenarioID: tt.scenarioID,
+				Phase:      "prepared",
+			}
+			if gotPayload := eventPayloads[0]; gotPayload != wantPayload {
+				t.Errorf("event payload = %#v, want %#v", gotPayload, wantPayload)
 			}
 		})
 	}
