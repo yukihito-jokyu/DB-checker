@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { MemoryRouter } from "react-router-dom";
 import { expect, mocked, userEvent, waitFor, within } from "storybook/test";
 
 import { Toaster } from "@/components/ui/sonner";
@@ -22,10 +23,10 @@ const meta = {
   component: ConnectionProfilesPage,
   decorators: [
     (Story) => (
-      <>
+      <MemoryRouter>
         <Story />
         <Toaster />
-      </>
+      </MemoryRouter>
     ),
   ],
   parameters: {
