@@ -233,6 +233,17 @@ type VerificationRunCompletedEvent struct {
 	ScenarioID string `json:"scenarioId"`
 }
 
+type VerificationRunFailedEvent struct {
+	RunID      string                          `json:"runId"`
+	ScenarioID string                          `json:"scenarioId"`
+	Error      VerificationRunFailedEventError `json:"error"`
+}
+
+type VerificationRunFailedEventError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
 type VerificationRunTerminalEvent struct {
 	RunID      string `json:"runId"`
 	ScenarioID string `json:"scenarioId"`
