@@ -42,7 +42,8 @@ func main() {
 	}
 	verificationWorkspaceRepository := repository.NewVerificationWorkspaceRepository(appRepository)
 	verificationScenarioUseCase := usecase.NewVerificationScenarioUseCaseWithPreview(appRepository, verificationScenarioRepository, appRepository, verificationWorkspaceRepository)
-	appHandler := wailshandler.NewAppHandler(logger, configStore, appUseCase, verificationScenarioUseCase)
+	workspaceSQLUseCase := usecase.NewWorkspaceSQLUseCase(repository.NewWorkspaceSQLRepository(appRepository, verificationScenarioRepository))
+	appHandler := wailshandler.NewAppHandlerWithUseCases(logger, configStore, appUseCase, verificationScenarioUseCase, workspaceSQLUseCase)
 
 	err = wails.Run(&options.App{
 		Title:  "DB-checker",
