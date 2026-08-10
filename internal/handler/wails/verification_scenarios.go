@@ -10,6 +10,8 @@ import (
 	apperr "github.com/yukihito-jokyu/DB-checker/internal/errors"
 )
 
+const verificationRunFailedEventMessage = "検証シナリオの実行に失敗しました"
+
 // 検証シナリオ作成
 func (h *AppHandler) CreateVerificationScenario(request CreateVerificationScenarioRequest) Response[VerificationScenarioResponse] {
 	h.logger.Info(context.Background(), "verification scenario create requested", slog.String("operation", "verification_scenario_create"))
@@ -276,6 +278,18 @@ func (h *AppHandler) emitVerificationRunTerminal(run domain.VerificationRun, err
 	}
 	if run.State == "succeeded" {
 		h.emitEvent("verification:run:completed", VerificationRunCompletedEvent{RunID: run.RunID, ScenarioID: run.ScenarioID})
+
+		return
+	}
+	if run.State == "failed" {
+		h.emitEvent("verification:run:failed", VerificationRunFailedEvent{
+			RunID:      run.RunID,
+			ScenarioID: run.ScenarioID,
+			Error: VerificationRunFailedEventError{
+				Code:    string(apperr.CodeVerificationRunFailed),
+				Message: verificationRunFailedEventMessage,
+			},
+		})
 
 		return
 	}
