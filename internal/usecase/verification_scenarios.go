@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -54,6 +56,15 @@ type VerificationWorkspaceStateRepository interface {
 type VerificationRunResultRepository interface {
 	GetVerificationRun(context.Context, string, string) (domain.VerificationRun, bool, error)
 	SaveVerificationRunResult(context.Context, string, domain.VerificationRun) (bool, error)
+	FinishVerificationRun(context.Context, string, domain.VerificationRun) (string, bool, error)
+}
+
+// 検証実行先リポジトリ
+type VerificationRunExecutionRepository interface {
+	GetCredential(string) (string, bool, error)
+	InspectSchema(context.Context, domain.Profile, string) (domain.Schema, error)
+	ExecuteWorkspaceSQL(context.Context, domain.Profile, string, string, string, domain.WorkspaceSQLKind) (domain.WorkspaceSQLResult, error)
+	ExplainWorkspaceSQL(context.Context, domain.Profile, string, string, string) (string, error)
 }
 
 // 現在の検証ワークスペース取得
@@ -321,6 +332,332 @@ func (u *VerificationScenarioUseCase) StartVerificationRun(ctx context.Context, 
 	return runID, nil
 }
 
+// 検証シナリオ実行
+func (u *VerificationScenarioUseCase) RunVerificationScenario(ctx context.Context, scenarioID, runID string, progress func(domain.VerificationRunPhaseCount)) (domain.VerificationRun, error) {
+	run := newVerificationRun(scenarioID, runID)
+	if u.execution == nil {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, apperr.New(apperr.CodeScenarioStoreFailed))
+	}
+	profiles, activeID, err := u.profiles.LoadProfiles()
+	if err != nil {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, err)
+	}
+	if activeID == nil {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, apperr.New(apperr.CodeProfileNotFound))
+	}
+	profile, found := findProfile(profiles, *activeID)
+	if !found {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, apperr.New(apperr.CodeProfileNotFound))
+	}
+	states, ok := u.repository.(VerificationWorkspaceStateRepository)
+	if !ok {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, apperr.New(apperr.CodeScenarioStoreFailed))
+	}
+	state, workspace, found, err := states.GetVerificationWorkspace(ctx, profile.ID, scenarioID)
+	if err != nil || !found || state != "test" {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, apperr.New(apperr.CodeScenarioBusy))
+	}
+	scenario, found, err := u.repository.GetVerificationScenario(ctx, profile.ID, scenarioID)
+	if err != nil || !found {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, apperr.New(apperr.CodeScenarioNotFound))
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(domain.VerificationScenarioTimeLimitSeconds(scenario))*time.Second)
+	defer cancel()
+	credential, found, err := u.execution.GetCredential(profile.ID)
+	if err != nil || !found {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, apperr.New(apperr.CodeCredentialUnavailable))
+	}
+	schema, err := u.execution.InspectSchema(ctx, profile, credential)
+	if err != nil {
+		if ctx.Err() != nil {
+			return u.finishVerificationRun(ctx, run, "canceled", progress, 0, 0, ctx.Err())
+		}
+
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, apperr.New(apperr.CodeSchemaLoadFailed))
+	}
+	plan, err := domain.NewVerificationRunPlan(scenario, schema)
+	if err != nil {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, apperr.Wrap(apperr.CodeValidationFailed, err))
+	}
+	if err := ctx.Err(); err != nil {
+		return u.finishVerificationRun(ctx, run, "canceled", progress, 0, 0, err)
+	}
+	if err := u.UpdateVerificationRunState(ctx, runID, "running"); err != nil {
+		return u.finishVerificationRun(context.Background(), run, "failed", progress, 0, 0, err)
+	}
+	run.State = "running"
+	total := len(plan.DeleteOrder) + len(plan.SQL)*(plan.WarmupRuns+plan.Iterations+1)
+	for _, table := range plan.InsertOrder {
+		total += table.RowCount
+	}
+	completed := 0
+	for _, table := range plan.DeleteOrder {
+		if err := ctx.Err(); err != nil {
+			return u.finishVerificationRun(ctx, run, "canceled", progress, completed, total, err)
+		}
+		_, err := u.execution.ExecuteWorkspaceSQL(ctx, profile, credential, workspace, "DELETE FROM "+verificationRunIdentifier(profile.DBType, table.Name), domain.WorkspaceSQLDelete)
+		if err != nil {
+			return u.finishVerificationRun(ctx, run, "failed", progress, completed, total, err)
+		}
+		completed++
+		count := domain.VerificationRunPhaseCount{Phase: "delete", Completed: completed, Total: total, Succeeded: completed}
+		run.PhaseCounts = append(run.PhaseCounts, count)
+		progress(count)
+	}
+	for _, table := range plan.InsertOrder {
+		for row := 1; row <= table.RowCount; row++ {
+			if err := ctx.Err(); err != nil {
+				return u.finishVerificationRun(ctx, run, "canceled", progress, completed, total, err)
+			}
+			statement, err := verificationRunInsertStatement(profile.DBType, table, row, plan.InsertOrder, schema.ForeignKeys)
+			if err != nil {
+				return u.finishVerificationRun(ctx, run, "failed", progress, completed, total, err)
+			}
+			if _, err := u.execution.ExecuteWorkspaceSQL(ctx, profile, credential, workspace, statement, domain.WorkspaceSQLInsert); err != nil {
+				return u.finishVerificationRun(ctx, run, "failed", progress, completed, total, err)
+			}
+			completed++
+			count := domain.VerificationRunPhaseCount{Phase: "insert", Completed: completed, Total: total, Succeeded: completed}
+			run.PhaseCounts = append(run.PhaseCounts, count)
+			progress(count)
+		}
+	}
+	for _, query := range plan.SQL {
+		for index := 0; index < plan.WarmupRuns; index++ {
+			if _, err := u.execution.ExecuteWorkspaceSQL(ctx, profile, credential, workspace, query, domain.WorkspaceSQLSelect); err != nil {
+				return u.finishVerificationRun(ctx, run, "failed", progress, completed, total, err)
+			}
+			completed++
+			count := domain.VerificationRunPhaseCount{Phase: "warmup", Completed: completed, Total: total, Succeeded: completed}
+			run.PhaseCounts = append(run.PhaseCounts, count)
+			progress(count)
+		}
+		for index := 0; index < plan.Iterations; index++ {
+			result, err := u.execution.ExecuteWorkspaceSQL(ctx, profile, credential, workspace, query, domain.WorkspaceSQLSelect)
+			if err != nil {
+				return u.finishVerificationRun(ctx, run, "failed", progress, completed, total, err)
+			}
+			run.Measurements = append(run.Measurements, domain.VerificationRunMeasurement{Name: query, ElapsedMilliseconds: result.ElapsedMS, RowCount: len(result.Rows)})
+			completed++
+			count := domain.VerificationRunPhaseCount{Phase: "measure", Completed: completed, Total: total, Succeeded: completed}
+			run.PhaseCounts = append(run.PhaseCounts, count)
+			progress(count)
+		}
+		rawPlan, err := u.execution.ExplainWorkspaceSQL(ctx, profile, credential, workspace, query)
+		if err != nil {
+			return u.finishVerificationRun(ctx, run, "failed", progress, completed, total, err)
+		}
+		plan, err := domain.NormalizeExecutionPlan(profile.DBType, rawPlan)
+		if err != nil {
+			return u.finishVerificationRun(ctx, run, "failed", progress, completed, total, err)
+		}
+		run.PlanSummaries = append(run.PlanSummaries, verificationRunPlanSummaries(query, plan.Nodes)...)
+		completed++
+		count := domain.VerificationRunPhaseCount{Phase: "plan", Completed: completed, Total: total, Succeeded: completed}
+		run.PhaseCounts = append(run.PhaseCounts, count)
+		progress(count)
+	}
+
+	return u.finishVerificationRun(ctx, run, "succeeded", progress, completed, total, nil)
+}
+
+// 検証実行終端処理
+func (u *VerificationScenarioUseCase) finishVerificationRun(_ context.Context, run domain.VerificationRun, state string, progress func(domain.VerificationRunPhaseCount), completed, total int, cause error) (domain.VerificationRun, error) {
+	if errors.Is(cause, context.Canceled) || errors.Is(cause, context.DeadlineExceeded) {
+		state = "canceled"
+	}
+	if cause != nil {
+		run.Observations = append(run.Observations, domain.VerificationRunObservation{Kind: state, Message: "verification run " + state})
+	}
+	if state == "failed" {
+		count := domain.VerificationRunPhaseCount{Phase: "failed", Completed: completed + 1, Total: total, Succeeded: completed, Failed: 1}
+		run.PhaseCounts = append(run.PhaseCounts, count)
+		progress(count)
+	}
+	run.State = state
+	state, err := u.finishVerificationRunAtomically(context.Background(), run, state)
+	if err != nil {
+		return domain.VerificationRun{}, err
+	}
+	run.State = state
+	if cause != nil && state == "failed" {
+		return run, apperr.New(apperr.CodeVerificationRunFailed)
+	}
+
+	return run, nil
+}
+
+// 検証実行初期値
+func newVerificationRun(scenarioID, runID string) domain.VerificationRun {
+	return domain.VerificationRun{RunID: runID, ScenarioID: scenarioID, State: "prepared", PhaseCounts: []domain.VerificationRunPhaseCount{}, Measurements: []domain.VerificationRunMeasurement{}, Observations: []domain.VerificationRunObservation{}, PlanSummaries: []domain.VerificationRunPlanSummary{}}
+}
+
+// 検証実行終端化
+func (u *VerificationScenarioUseCase) finishVerificationRunAtomically(ctx context.Context, run domain.VerificationRun, requestedState string) (string, error) {
+	profiles, activeID, err := u.profiles.LoadProfiles()
+	if err != nil {
+		return "", err
+	}
+	if activeID == nil || !containsVerificationScenarioProfile(profiles, *activeID) {
+		return "", apperr.New(apperr.CodeProfileNotFound)
+	}
+	if run.RunID == "" || run.ScenarioID == "" {
+		return "", apperr.New(apperr.CodeValidationFailed)
+	}
+	results, ok := u.repository.(VerificationRunResultRepository)
+	if !ok {
+		return "", apperr.New(apperr.CodeScenarioStoreFailed)
+	}
+
+	state, saved, err := results.FinishVerificationRun(ctx, *activeID, run)
+	if err != nil {
+		return "", apperr.Wrap(apperr.CodeScenarioStoreFailed, err)
+	}
+	if !saved {
+		return "", apperr.New(apperr.CodeScenarioNotFound)
+	}
+	if state != requestedState && state != "canceled" {
+		return "", apperr.New(apperr.CodeScenarioStoreFailed)
+	}
+
+	return state, nil
+}
+
+// 検証実行計画要約変換
+func verificationRunPlanSummaries(operation string, nodes []domain.ExecutionPlanNode) []domain.VerificationRunPlanSummary {
+	summaries := make([]domain.VerificationRunPlanSummary, 0, len(nodes))
+	for _, node := range nodes {
+		summary := domain.VerificationRunPlanSummary{Operation: operation, NodeType: node.NodeType, UsesIndex: node.IndexName != nil}
+		if node.EstimatedRows != nil {
+			value := int(*node.EstimatedRows)
+			summary.EstimatedRows = &value
+		}
+		if node.ActualRows != nil {
+			value := int(*node.ActualRows)
+			summary.ActualRows = &value
+		}
+		summaries = append(summaries, summary)
+		summaries = append(summaries, verificationRunPlanSummaries(operation, node.Children)...)
+	}
+
+	return summaries
+}
+
+// 検証実行識別子引用
+func verificationRunIdentifier(dbType domain.DBType, name string) string {
+	if dbType == domain.DBTypeMySQL {
+		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+	}
+
+	return fmt.Sprintf(`"%s"`, strings.ReplaceAll(name, `"`, `""`))
+}
+
+// 検証投入SQL生成
+func verificationRunInsertStatement(dbType domain.DBType, table domain.VerificationRunPlanTable, row int, tables []domain.VerificationRunPlanTable, foreignKeys []domain.ForeignKey) (string, error) {
+	columns := make([]string, 0, len(table.Columns))
+	values := make([]string, 0, len(table.Columns))
+	for _, column := range table.Columns {
+		foreignKey, isForeignKey := verificationRunForeignKey(table.Name, column.Name, foreignKeys)
+		if column.IsGenerated || (column.DefaultValue != nil && !isForeignKey) {
+			continue
+		}
+		columns = append(columns, verificationRunIdentifier(dbType, column.Name))
+		value := row
+		if isForeignKey {
+			parentRows := verificationRunTableRows(tables, foreignKey.ToTable)
+			if parentRows == 0 || !verificationRunCanGenerateForeignKey(tables, foreignKey) {
+				return "", domain.ErrInvalidVerificationScenarioDraft
+			}
+			value = ((row - 1) % parentRows) + 1
+		}
+		values = append(values, verificationRunColumnValue(column.DataType, value))
+	}
+	if len(columns) == 0 {
+		if dbType == domain.DBTypeMySQL {
+			return "INSERT INTO " + verificationRunIdentifier(dbType, table.Name) + " () VALUES ()", nil
+		}
+
+		return "INSERT INTO " + verificationRunIdentifier(dbType, table.Name) + " DEFAULT VALUES", nil
+	}
+
+	return "INSERT INTO " + verificationRunIdentifier(dbType, table.Name) + " (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(values, ", ") + ")", nil
+}
+
+// 外部キー定義取得
+func verificationRunForeignKey(tableName, columnName string, foreignKeys []domain.ForeignKey) (domain.ForeignKey, bool) {
+	for _, foreignKey := range foreignKeys {
+		if foreignKey.FromTable != tableName {
+			continue
+		}
+		for _, from := range foreignKey.FromColumns {
+			if from == columnName {
+				return foreignKey, true
+			}
+		}
+	}
+
+	return domain.ForeignKey{}, false
+}
+
+// 外部キー決定値生成可否
+func verificationRunCanGenerateForeignKey(tables []domain.VerificationRunPlanTable, foreignKey domain.ForeignKey) bool {
+	if len(foreignKey.FromColumns) != 1 || len(foreignKey.ToColumns) != 1 {
+		return false
+	}
+	for _, table := range tables {
+		if table.Name != foreignKey.ToTable {
+			continue
+		}
+		for _, column := range table.Columns {
+			if column.Name == foreignKey.ToColumns[0] {
+				return !column.IsGenerated && column.DefaultValue == nil
+			}
+		}
+	}
+
+	return false
+}
+
+// 検証対象行数取得
+func verificationRunTableRows(tables []domain.VerificationRunPlanTable, name string) int {
+	for _, table := range tables {
+		if table.Name == name {
+			return table.RowCount
+		}
+	}
+
+	return 0
+}
+
+// 検証列決定値生成
+func verificationRunColumnValue(dataType string, value int) string {
+	typeName := strings.ToLower(dataType)
+	if strings.Contains(typeName, "bool") {
+		if value%2 == 0 {
+			return "FALSE"
+		}
+
+		return "TRUE"
+	}
+	if strings.Contains(typeName, "uuid") {
+		return fmt.Sprintf("'00000000-0000-0000-0000-%012d'", value)
+	}
+	if strings.Contains(typeName, "json") {
+		return fmt.Sprintf("'{\"value\":%d}'", value)
+	}
+	if strings.Contains(typeName, "date") && !strings.Contains(typeName, "time") {
+		return fmt.Sprintf("'2020-01-%02d'", ((value-1)%28)+1)
+	}
+	if strings.Contains(typeName, "time") {
+		return fmt.Sprintf("'2020-01-01 00:00:%02d'", value%60)
+	}
+	if strings.Contains(typeName, "char") || strings.Contains(typeName, "text") {
+		return "'v" + fmt.Sprintf("%d", value) + "'"
+	}
+
+	return fmt.Sprintf("%d", value)
+}
+
 // 検証実行状態作成
 func (u *VerificationScenarioUseCase) PrepareVerificationRun(ctx context.Context, scenarioID, runID string) error {
 	return u.prepareVerificationRun(ctx, scenarioID, runID, false)
@@ -466,7 +803,7 @@ func (u *VerificationScenarioUseCase) CancelVerificationRun(ctx context.Context,
 
 // 検証実行状態遷移判定
 func isAllowedVerificationRunTransition(current, next string) bool {
-	return (current == "prepared" && (next == "running" || next == "canceling" || next == "canceled")) ||
+	return (current == "prepared" && (next == "running" || next == "canceling" || next == "failed" || next == "canceled")) ||
 		(current == "running" && (next == "canceling" || next == "succeeded" || next == "failed")) ||
 		(current == "canceling" && (next == "canceled" || next == "failed"))
 }
@@ -606,7 +943,19 @@ type VerificationScenarioUseCase struct {
 	preview    VerificationRunPreviewRepository
 	repository VerificationScenarioRepository
 	workspace  VerificationWorkspaceRepository
+	execution  VerificationRunExecutionRepository
 }
+
+// 検証実行依存付きユースケース生成
+func NewVerificationScenarioUseCaseWithExecution(profiles VerificationScenarioProfileRepository, repository VerificationScenarioRepository, preview VerificationRunPreviewRepository, execution VerificationRunExecutionRepository, workspaces ...VerificationWorkspaceRepository) *VerificationScenarioUseCase {
+	useCase := NewVerificationScenarioUseCaseWithPreview(profiles, repository, preview, workspaces...)
+	useCase.execution = execution
+
+	return useCase
+}
+
+// 検証実行可否
+func (u *VerificationScenarioUseCase) CanRunVerificationScenario() bool { return u.execution != nil }
 
 // 検証シナリオユースケース生成
 func NewVerificationScenarioUseCase(profiles VerificationScenarioProfileRepository, repository VerificationScenarioRepository, workspaces ...VerificationWorkspaceRepository) *VerificationScenarioUseCase {

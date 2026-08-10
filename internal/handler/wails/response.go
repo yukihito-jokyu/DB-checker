@@ -218,6 +218,22 @@ type VerificationRunStartedEvent struct {
 	Phase      string `json:"phase"`
 }
 
+type VerificationRunProgressEvent struct {
+	RunID      string `json:"runId"`
+	ScenarioID string `json:"scenarioId"`
+	Phase      string `json:"phase"`
+	Completed  int    `json:"completed"`
+	Total      int    `json:"total"`
+	Succeeded  int    `json:"succeeded"`
+	Failed     int    `json:"failed"`
+}
+
+type VerificationRunTerminalEvent struct {
+	RunID      string `json:"runId"`
+	ScenarioID string `json:"scenarioId"`
+	State      string `json:"state"`
+}
+
 type CancelVerificationRunResponse struct {
 	RunID string `json:"runId"`
 	State string `json:"state"`

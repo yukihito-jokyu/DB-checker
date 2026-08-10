@@ -18,6 +18,8 @@ type AppHandler struct {
 	statisticsMu          sync.Mutex
 	statisticsCancel      context.CancelFunc
 	statisticsRequestID   uint64
+	verificationRunMu     sync.Mutex
+	verificationRunCancel map[string]context.CancelFunc
 }
 
 type EventEmitter func(string, any)
@@ -34,6 +36,7 @@ func NewAppHandler(logger applogger.Logger, configStore *config.Store, appUseCas
 		configStore:           configStore,
 		appUseCase:            appUseCase,
 		verificationScenarios: verificationScenarioUseCase,
+		verificationRunCancel: make(map[string]context.CancelFunc),
 	}
 }
 

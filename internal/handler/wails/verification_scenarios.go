@@ -233,8 +233,49 @@ func (h *AppHandler) StartVerificationRun(scenarioID string) Response[StartVerif
 		ScenarioID: scenarioID,
 		Phase:      "prepared",
 	})
+	if h.verificationScenarios.CanRunVerificationScenario() {
+		ctx, cancel := context.WithCancel(context.Background())
+		h.verificationRunMu.Lock()
+		h.verificationRunCancel[runID] = cancel
+		h.verificationRunMu.Unlock()
+		go func() {
+			defer cancel()
+			h.runVerificationScenario(ctx, scenarioID, runID)
+		}()
+	}
 
 	return OK(StartVerificationRunResponse{RunID: runID})
+}
+
+// 検証実行進捗イベント発行
+func (h *AppHandler) emitVerificationRunProgress(event VerificationRunProgressEvent) {
+	h.emitEvent("verification:run:progress", event)
+}
+
+// 検証実行非同期処理
+func (h *AppHandler) runVerificationScenario(ctx context.Context, scenarioID, runID string) {
+	defer func() {
+		h.verificationRunMu.Lock()
+		delete(h.verificationRunCancel, runID)
+		h.verificationRunMu.Unlock()
+	}()
+	run, err := h.verificationScenarios.RunVerificationScenario(ctx, scenarioID, runID, func(count domain.VerificationRunPhaseCount) {
+		h.emitVerificationRunProgress(VerificationRunProgressEvent{RunID: runID, ScenarioID: scenarioID, Phase: count.Phase, Completed: count.Completed, Total: count.Total, Succeeded: count.Succeeded, Failed: count.Failed})
+	})
+	h.emitVerificationRunTerminal(run, err)
+}
+
+// 検証実行終端イベント発行
+func (h *AppHandler) emitVerificationRunTerminal(run domain.VerificationRun, err error) {
+	if run.State == "" {
+		if err != nil {
+			h.logFailureWithCode("verification run terminal persistence failed", "verification_run_terminal", err)
+		}
+
+		return
+	}
+
+	h.emitEvent("verification:run:"+run.State, VerificationRunTerminalEvent{RunID: run.RunID, ScenarioID: run.ScenarioID, State: run.State})
 }
 
 // 検証実行中断受付
@@ -251,6 +292,11 @@ func (h *AppHandler) CancelVerificationRun(runID string) Response[CancelVerifica
 
 		return Fail[CancelVerificationRunResponse](err)
 	}
+	h.verificationRunMu.Lock()
+	if cancel, found := h.verificationRunCancel[runID]; found {
+		cancel()
+	}
+	h.verificationRunMu.Unlock()
 
 	return OK(CancelVerificationRunResponse{RunID: runID, State: "canceling"})
 }

@@ -42,7 +42,7 @@ func main() {
 		return
 	}
 	verificationWorkspaceRepository := repository.NewVerificationWorkspaceRepository(appRepository)
-	verificationScenarioUseCase := usecase.NewVerificationScenarioUseCaseWithPreview(appRepository, verificationScenarioRepository, appRepository, verificationWorkspaceRepository)
+	verificationScenarioUseCase := usecase.NewVerificationScenarioUseCaseWithExecution(appRepository, verificationScenarioRepository, appRepository, repository.NewVerificationRunExecutionRepository(appRepository), verificationWorkspaceRepository)
 	workspaceSQLUseCase := usecase.NewWorkspaceSQLUseCase(repository.NewWorkspaceSQLRepository(appRepository, verificationScenarioRepository))
 	appHandler := wailshandler.NewAppHandlerWithUseCases(logger, configStore, appUseCase, verificationScenarioUseCase, workspaceSQLUseCase, func(name string, payload any) {
 		if app.ctx == nil {
