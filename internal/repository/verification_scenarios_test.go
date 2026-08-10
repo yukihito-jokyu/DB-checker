@@ -2976,6 +2976,391 @@ func TestSQLiteVerificationScenarioRepositoryCancelVerificationRun(t *testing.T)
 	}
 }
 
+// SQLite検証実行終端化と結果保存の原子性検証
+func TestSQLiteVerificationScenarioRepositoryFinishVerificationRun(t *testing.T) {
+	tests := []struct {
+		name         string
+		initialState string
+		requested    string
+		wantState    string
+		wantSaved    bool
+	}{
+		{
+			name:      "実行中を成功として結果と共に保存する",
+			requested: "succeeded",
+			wantState: "succeeded",
+			wantSaved: true,
+		},
+		{
+			name:         "中断受付済みをキャンセルとして結果と共に保存する",
+			initialState: "canceling",
+			requested:    "succeeded",
+			wantState:    "canceled",
+			wantSaved:    true,
+		},
+		{
+			name:         "終端済みを上書きしない",
+			initialState: "failed",
+			requested:    "succeeded",
+			wantSaved:    false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := newInitializedVerificationScenarioRepository(t)
+			ctx := context.Background()
+			if err := repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-1"); err != nil {
+				t.Fatalf("CreateVerificationRun() error = %v", err)
+			}
+			if tt.initialState != "" {
+				updated, err := repository.UpdateVerificationRunState(ctx, "profile-1", "run-1", tt.initialState)
+				if err != nil {
+					t.Fatalf("UpdateVerificationRunState() error = %v", err)
+				}
+				if !updated {
+					t.Fatal("UpdateVerificationRunState() updated = false, want true")
+				}
+			}
+
+			gotState, gotSaved, err := repository.FinishVerificationRun(ctx, "profile-1", domain.VerificationRun{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+				State:      tt.requested,
+				PhaseCounts: []domain.VerificationRunPhaseCount{
+					{
+						Phase:     "measure",
+						Completed: 1,
+						Total:     1,
+						Succeeded: 1,
+					},
+				},
+			})
+			if err != nil {
+				t.Fatalf("FinishVerificationRun() error = %v", err)
+			}
+			if gotSaved != tt.wantSaved {
+				t.Errorf("FinishVerificationRun() saved = %v, want %v", gotSaved, tt.wantSaved)
+			}
+			if !tt.wantSaved {
+				return
+			}
+			if gotState != tt.wantState {
+				t.Errorf("FinishVerificationRun() state = %q, want %q", gotState, tt.wantState)
+			}
+			got, found, err := repository.GetVerificationRun(ctx, "profile-1", "run-1")
+			if err != nil {
+				t.Fatalf("GetVerificationRun() error = %v", err)
+			}
+			if !found {
+				t.Fatal("GetVerificationRun() found = false, want true")
+			}
+			if got.State != tt.wantState {
+				t.Errorf("State = %q, want %q", got.State, tt.wantState)
+			}
+			if len(got.PhaseCounts) != 1 {
+				t.Errorf("PhaseCounts length = %d, want 1", len(got.PhaseCounts))
+			}
+		})
+	}
+}
+
+// SQLite検証実行終端化の失敗分岐検証
+func TestSQLiteVerificationScenarioRepositoryFinishVerificationRunFailures(t *testing.T) {
+	tests := []struct {
+		name   string
+		opener func(string, string) (*sql.DB, error)
+		want   string
+	}{
+		{
+			name: "DBオープン失敗",
+			opener: func(string, string) (*sql.DB, error) {
+				return nil, errors.New("open failed")
+			},
+			want: "open verification scenario database",
+		},
+		{
+			name: "接続取得失敗",
+			opener: func(string, string) (*sql.DB, error) {
+				database := openVerificationScenarioTestDatabase(nil, "finish-connection-failure", verificationScenarioDatabaseScript{})
+				if err := database.Close(); err != nil {
+					return nil, err
+				}
+
+				return database, nil
+			},
+			want: "acquire verification run finish connection",
+		},
+		{
+			name: "即時トランザクション開始失敗",
+			opener: verificationScenarioScriptOpener("finish-begin-failure", verificationScenarioDatabaseScript{
+				exec: func(string) (driver.Result, error) {
+					return nil, errors.New("begin failed")
+				},
+			}),
+			want: "begin immediate verification run finish",
+		},
+		{
+			name: "状態読込失敗",
+			opener: verificationScenarioScriptOpener("finish-query-failure", verificationScenarioDatabaseScript{
+				query: verificationScenarioQueryFailure,
+			}),
+			want: "query verification run state",
+		},
+		{
+			name: "対象runなし",
+			opener: verificationScenarioScriptOpener("finish-not-found", verificationScenarioDatabaseScript{
+				query: func(string) (driver.Rows, error) {
+					return &verificationScenarioTestRows{columns: []string{"state"}}, nil
+				},
+			}),
+			want: "",
+		},
+		{
+			name: "状態更新失敗",
+			opener: verificationScenarioScriptOpener("finish-update-failure", verificationScenarioDatabaseScript{
+				query: verificationScenarioFinishStateRows,
+				exec:  verificationScenarioFinishExecFailure("UPDATE verification_runs", "update failed"),
+			}),
+			want: "finish verification run state",
+		},
+		{
+			name: "状態更新件数取得失敗",
+			opener: verificationScenarioScriptOpener("finish-rows-affected-failure", verificationScenarioDatabaseScript{
+				query: verificationScenarioFinishStateRows,
+				exec: func(query string) (driver.Result, error) {
+					if strings.HasPrefix(query, "UPDATE verification_runs") {
+						return verificationScenarioTestResult{rowsAffectedErr: errors.New("rows affected failed")}, nil
+					}
+
+					return driver.RowsAffected(1), nil
+				},
+			}),
+			want: "count finished verification runs",
+		},
+		{
+			name: "状態競合で更新なし",
+			opener: verificationScenarioScriptOpener("finish-not-updated", verificationScenarioDatabaseScript{
+				query: verificationScenarioFinishStateRows,
+				exec: func(query string) (driver.Result, error) {
+					if strings.HasPrefix(query, "UPDATE verification_runs") {
+						return driver.RowsAffected(0), nil
+					}
+
+					return driver.RowsAffected(1), nil
+				},
+			}),
+			want: "",
+		},
+		{
+			name: "結果所有確認失敗",
+			opener: verificationScenarioScriptOpener("finish-result-ownership-failure", verificationScenarioDatabaseScript{
+				query: func(query string) (driver.Rows, error) {
+					if strings.HasPrefix(query, "SELECT state") {
+						return verificationScenarioFinishStateRows(query)
+					}
+
+					return nil, errors.New("ownership failed")
+				},
+			}),
+			want: "check verification run result ownership",
+		},
+		{
+			name: "結果削除失敗",
+			opener: verificationScenarioScriptOpener("finish-result-clear-failure", verificationScenarioDatabaseScript{
+				query: verificationScenarioFinishStateAndExistsRows,
+				exec:  verificationScenarioFinishExecFailure("DELETE FROM verification_run_phase_counts", "clear failed"),
+			}),
+			want: "clear verification run result",
+		},
+		{
+			name: "確定失敗",
+			opener: verificationScenarioScriptOpener("finish-commit-failure", verificationScenarioDatabaseScript{
+				query: verificationScenarioFinishStateAndExistsRows,
+				exec:  verificationScenarioFinishExecFailure("COMMIT", "commit failed"),
+			}),
+			want: "commit verification run finish",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withVerificationScenarioOpener(t, tt.opener)
+			repository := &SQLiteVerificationScenarioRepository{databasePath: "finish-failure"}
+
+			_, _, err := repository.FinishVerificationRun(context.Background(), "profile-1", domain.VerificationRun{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+				State:      "succeeded",
+			})
+			if tt.want == "" {
+				if err != nil {
+					t.Errorf("FinishVerificationRun() error = %v, want nil", err)
+				}
+
+				return
+			}
+			if err == nil {
+				t.Fatalf("FinishVerificationRun() error = nil, want %q", tt.want)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("FinishVerificationRun() error = %v, want contains %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// SQLite検証実行終端化の書込み競合リトライ検証
+func TestSQLiteVerificationScenarioRepositoryFinishVerificationRunBusyRetry(t *testing.T) {
+	tests := []struct {
+		name        string
+		cancelAfter time.Duration
+		wantContain string
+	}{
+		{
+			name:        "コンテキスト期限でリトライを中断する",
+			cancelAfter: verificationRunFinishBeginRetryDelay / 2,
+			wantContain: "context canceled",
+		},
+		{
+			name:        "有限回数のリトライ後に書込み競合を返す",
+			wantContain: "SQLite busy after",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := newInitializedVerificationScenarioRepository(t)
+			ctx := context.Background()
+			if err := repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-1"); err != nil {
+				t.Fatalf("CreateVerificationRun() error = %v", err)
+			}
+
+			database, err := sql.Open("sqlite", repository.databasePath)
+			if err != nil {
+				t.Fatalf("sql.Open() error = %v", err)
+			}
+			defer database.Close()
+			connection, err := database.Conn(ctx)
+			if err != nil {
+				t.Fatalf("database.Conn() error = %v", err)
+			}
+			defer connection.Close()
+			if _, err := connection.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+				t.Fatalf("BEGIN IMMEDIATE error = %v", err)
+			}
+			defer func() { _, _ = connection.ExecContext(context.Background(), "ROLLBACK") }()
+
+			finishRun := func(finishContext context.Context) error {
+				_, _, finishErr := repository.FinishVerificationRun(finishContext, "profile-1", domain.VerificationRun{
+					RunID:      "run-1",
+					ScenarioID: "scenario-1",
+					State:      "succeeded",
+				})
+
+				return finishErr
+			}
+			if tt.cancelAfter == 0 {
+				err = finishRun(ctx)
+			} else {
+				finishContext, cancel := context.WithCancel(ctx)
+				finished := make(chan error, 1)
+				go func() { finished <- finishRun(finishContext) }()
+				time.Sleep(tt.cancelAfter)
+				cancel()
+				err = <-finished
+			}
+			if err == nil {
+				t.Fatalf("FinishVerificationRun() error = nil, want contains %q", tt.wantContain)
+			}
+			if !strings.Contains(err.Error(), tt.wantContain) {
+				t.Errorf("FinishVerificationRun() error = %v, want contains %q", err, tt.wantContain)
+			}
+		})
+	}
+}
+
+// SQLite検証実行終端化と中断受付の競合検証
+// テーブル化しない理由: 中断受付、書込み競合、結果保存を一続きで確認するため。
+func TestSQLiteVerificationScenarioRepositoryFinishVerificationRunAndCancelVerificationRun(t *testing.T) {
+	repository := newInitializedVerificationScenarioRepository(t)
+	ctx := context.Background()
+	if err := repository.CreateVerificationRun(ctx, "profile-1", "scenario-1", "run-1"); err != nil {
+		t.Fatalf("CreateVerificationRun() error = %v", err)
+	}
+	if updated, err := repository.CancelVerificationRun(ctx, "profile-1", "run-1"); err != nil {
+		t.Fatalf("CancelVerificationRun() error = %v", err)
+	} else if !updated {
+		t.Fatal("CancelVerificationRun() updated = false, want true")
+	}
+
+	database, err := sql.Open("sqlite", repository.databasePath)
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+	defer database.Close()
+	connection, err := database.Conn(ctx)
+	if err != nil {
+		t.Fatalf("database.Conn() error = %v", err)
+	}
+	defer connection.Close()
+	if _, err := connection.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("BEGIN IMMEDIATE error = %v", err)
+	}
+	defer func() { _, _ = connection.ExecContext(context.Background(), "ROLLBACK") }()
+
+	finished := make(chan error, 1)
+	go func() {
+		_, _, err := repository.FinishVerificationRun(ctx, "profile-1", domain.VerificationRun{
+			RunID:      "run-1",
+			ScenarioID: "scenario-1",
+			State:      "succeeded",
+			PhaseCounts: []domain.VerificationRunPhaseCount{
+				{
+					Phase:     "measure",
+					Completed: 1,
+					Total:     1,
+					Succeeded: 1,
+				},
+			},
+		})
+		finished <- err
+	}()
+
+	// 終端化の最初の即時トランザクション開始を競合させ、有限リトライを通す。
+	time.Sleep(verificationRunFinishBeginRetryDelay * 2)
+	if _, err := connection.ExecContext(ctx, "ROLLBACK"); err != nil {
+		t.Fatalf("ROLLBACK error = %v", err)
+	}
+
+	if err := <-finished; err != nil {
+		t.Fatalf("FinishVerificationRun() error = %v", err)
+	}
+	_, state, found, err := repository.GetVerificationRunState(ctx, "profile-1", "run-1")
+	if err != nil {
+		t.Fatalf("GetVerificationRunState() error = %v", err)
+	}
+	if !found {
+		t.Fatal("GetVerificationRunState() found = false, want true")
+	}
+	if state != "canceled" {
+		t.Errorf("GetVerificationRunState() state = %q, want canceled", state)
+	}
+	got, found, err := repository.GetVerificationRun(ctx, "profile-1", "run-1")
+	if err != nil {
+		t.Fatalf("GetVerificationRun() error = %v", err)
+	}
+	if !found {
+		t.Fatal("GetVerificationRun() found = false, want true")
+	}
+	if got.State != "canceled" {
+		t.Errorf("GetVerificationRun() State = %q, want canceled", got.State)
+	}
+	if gotPhaseCount := len(got.PhaseCounts); gotPhaseCount != 1 {
+		t.Errorf("GetVerificationRun() PhaseCounts length = %d, want 1", gotPhaseCount)
+	}
+}
+
 // 実行中run一意制約以外の判定検証
 func TestIsActiveVerificationRunConstraintError(t *testing.T) {
 	// 単一の非SQLiteエラーだけを確認するため、テーブル駆動にしない。
@@ -3306,6 +3691,34 @@ func verificationScenarioExistsRows(exists bool) *verificationScenarioTestRows {
 	return &verificationScenarioTestRows{
 		columns: []string{"exists"},
 		values:  [][]driver.Value{{exists}},
+	}
+}
+
+// 検証実行中状態行生成
+func verificationScenarioFinishStateRows(string) (driver.Rows, error) {
+	return &verificationScenarioTestRows{
+		columns: []string{"state"},
+		values:  [][]driver.Value{{"running"}},
+	}, nil
+}
+
+// 検証実行状態と所有確認行生成
+func verificationScenarioFinishStateAndExistsRows(query string) (driver.Rows, error) {
+	if strings.HasPrefix(query, "SELECT state") {
+		return verificationScenarioFinishStateRows(query)
+	}
+
+	return verificationScenarioExistsRows(true), nil
+}
+
+// 検証実行SQL失敗生成
+func verificationScenarioFinishExecFailure(target, message string) func(string) (driver.Result, error) {
+	return func(query string) (driver.Result, error) {
+		if query == target || strings.HasPrefix(query, target) {
+			return nil, errors.New(message)
+		}
+
+		return driver.RowsAffected(1), nil
 	}
 }
 

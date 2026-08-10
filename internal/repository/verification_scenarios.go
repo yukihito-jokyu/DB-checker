@@ -19,11 +19,21 @@ import (
 
 const verificationScenarioDatabaseName = "verification.sqlite3"
 
+const verificationRunFinishBeginMaxAttempts = 5
+
+const verificationRunFinishBeginRetryDelay = 10 * time.Millisecond
+
 var openVerificationScenarioDatabase = sql.Open
 
 var verificationWorkspaceIdentifier = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 
 var openVerificationWorkspaceDatabase = sql.Open
+
+// 検証実行結果保存SQL操作
+type verificationRunResultStore interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
 
 // 検証先資格情報取得元
 type verificationWorkspaceCredentialSource interface {
@@ -826,8 +836,114 @@ func (r *SQLiteVerificationScenarioRepository) SaveVerificationRunResult(ctx con
 	}
 	defer func() { _ = transaction.Rollback() }()
 
+	saved, err := saveVerificationRunResult(ctx, transaction, profileID, run)
+	if err != nil {
+		return false, err
+	}
+	if !saved {
+		return false, nil
+	}
+	if err := transaction.Commit(); err != nil {
+		return false, fmt.Errorf("commit verification run result save: %w", err)
+	}
+
+	return true, nil
+}
+
+// 検証実行終端化と結果保存
+func (r *SQLiteVerificationScenarioRepository) FinishVerificationRun(ctx context.Context, profileID string, run domain.VerificationRun) (string, bool, error) {
+	database, err := openVerificationScenarioDatabase("sqlite", r.databasePath)
+	if err != nil {
+		return "", false, fmt.Errorf("open verification scenario database: %w", err)
+	}
+	defer database.Close()
+
+	connection, err := database.Conn(ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("acquire verification run finish connection: %w", err)
+	}
+	defer connection.Close()
+
+	if err := beginImmediateVerificationRunFinish(ctx, connection); err != nil {
+		return "", false, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = connection.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	var currentState string
+	err = connection.QueryRowContext(ctx, `SELECT state FROM verification_runs WHERE profile_id = ? AND scenario_id = ? AND id = ?`, profileID, run.ScenarioID, run.RunID).Scan(&currentState)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("query verification run state: %w", err)
+	}
+	if currentState != "prepared" && currentState != "running" && currentState != "canceling" {
+		return "", false, nil
+	}
+	if currentState == "canceling" {
+		run.State = "canceled"
+	}
+	result, err := connection.ExecContext(ctx, `UPDATE verification_runs SET state = ? WHERE profile_id = ? AND scenario_id = ? AND id = ? AND state = ?`, run.State, profileID, run.ScenarioID, run.RunID, currentState)
+	if err != nil {
+		return "", false, fmt.Errorf("finish verification run state: %w", err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return "", false, fmt.Errorf("count finished verification runs: %w", err)
+	}
+	if updated != 1 {
+		return "", false, nil
+	}
+	if _, err := saveVerificationRunResult(ctx, connection, profileID, run); err != nil {
+		return "", false, err
+	}
+	if _, err := connection.ExecContext(ctx, "COMMIT"); err != nil {
+		return "", false, fmt.Errorf("commit verification run finish: %w", err)
+	}
+	committed = true
+
+	return run.State, true, nil
+}
+
+// 検証実行終端化即時トランザクション開始
+func beginImmediateVerificationRunFinish(ctx context.Context, connection *sql.Conn) error {
+	for attempt := 0; ; attempt++ {
+		if attempt == verificationRunFinishBeginMaxAttempts {
+			return fmt.Errorf("begin immediate verification run finish: SQLite busy after %d attempts", verificationRunFinishBeginMaxAttempts)
+		}
+		if _, err := connection.ExecContext(ctx, "BEGIN IMMEDIATE"); err == nil {
+			return nil
+		} else if !isSQLiteBusyError(err) {
+			return fmt.Errorf("begin immediate verification run finish: %w", err)
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("begin immediate verification run finish: %w", ctx.Err())
+		case <-time.After(verificationRunFinishBeginRetryDelay):
+		}
+	}
+}
+
+// SQLite書込み競合判定
+func isSQLiteBusyError(err error) bool {
+	var sqliteErr *sqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+
+	return sqliteErr.Code() == sqlite3.SQLITE_BUSY || sqliteErr.Code() == sqlite3.SQLITE_LOCKED
+}
+
+// 検証実行結果保存処理
+func saveVerificationRunResult(ctx context.Context, store verificationRunResultStore, profileID string, run domain.VerificationRun) (bool, error) {
 	var found bool
-	if err := transaction.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM verification_runs WHERE profile_id = ? AND scenario_id = ? AND id = ?)`, profileID, run.ScenarioID, run.RunID).Scan(&found); err != nil {
+	if err := store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM verification_runs WHERE profile_id = ? AND scenario_id = ? AND id = ?)`, profileID, run.ScenarioID, run.RunID).Scan(&found); err != nil {
 		return false, fmt.Errorf("check verification run result ownership: %w", err)
 	}
 	if !found {
@@ -839,32 +955,29 @@ func (r *SQLiteVerificationScenarioRepository) SaveVerificationRunResult(ctx con
 		`DELETE FROM verification_run_observations WHERE run_id = ?`,
 		`DELETE FROM verification_run_plan_summaries WHERE run_id = ?`,
 	} {
-		if _, err := transaction.ExecContext(ctx, statement, run.RunID); err != nil {
+		if _, err := store.ExecContext(ctx, statement, run.RunID); err != nil {
 			return false, fmt.Errorf("clear verification run result: %w", err)
 		}
 	}
 	for _, value := range run.PhaseCounts {
-		if _, err := transaction.ExecContext(ctx, `INSERT INTO verification_run_phase_counts (run_id, phase, completed, total, succeeded, failed) VALUES (?, ?, ?, ?, ?, ?)`, run.RunID, value.Phase, value.Completed, value.Total, value.Succeeded, value.Failed); err != nil {
+		if _, err := store.ExecContext(ctx, `INSERT INTO verification_run_phase_counts (run_id, phase, completed, total, succeeded, failed) VALUES (?, ?, ?, ?, ?, ?)`, run.RunID, value.Phase, value.Completed, value.Total, value.Succeeded, value.Failed); err != nil {
 			return false, fmt.Errorf("save verification run phase count: %w", err)
 		}
 	}
 	for _, value := range run.Measurements {
-		if _, err := transaction.ExecContext(ctx, `INSERT INTO verification_run_measurements (run_id, name, elapsed_milliseconds, row_count, failed) VALUES (?, ?, ?, ?, ?)`, run.RunID, value.Name, value.ElapsedMilliseconds, value.RowCount, value.Failed); err != nil {
+		if _, err := store.ExecContext(ctx, `INSERT INTO verification_run_measurements (run_id, name, elapsed_milliseconds, row_count, failed) VALUES (?, ?, ?, ?, ?)`, run.RunID, value.Name, value.ElapsedMilliseconds, value.RowCount, value.Failed); err != nil {
 			return false, fmt.Errorf("save verification run measurement: %w", err)
 		}
 	}
 	for _, value := range run.Observations {
-		if _, err := transaction.ExecContext(ctx, `INSERT INTO verification_run_observations (run_id, kind, message) VALUES (?, ?, ?)`, run.RunID, value.Kind, value.Message); err != nil {
+		if _, err := store.ExecContext(ctx, `INSERT INTO verification_run_observations (run_id, kind, message) VALUES (?, ?, ?)`, run.RunID, value.Kind, value.Message); err != nil {
 			return false, fmt.Errorf("save verification run observation: %w", err)
 		}
 	}
 	for _, value := range run.PlanSummaries {
-		if _, err := transaction.ExecContext(ctx, `INSERT INTO verification_run_plan_summaries (run_id, operation, node_type, estimated_rows, actual_rows, uses_index) VALUES (?, ?, ?, ?, ?, ?)`, run.RunID, value.Operation, value.NodeType, value.EstimatedRows, value.ActualRows, value.UsesIndex); err != nil {
+		if _, err := store.ExecContext(ctx, `INSERT INTO verification_run_plan_summaries (run_id, operation, node_type, estimated_rows, actual_rows, uses_index) VALUES (?, ?, ?, ?, ?, ?)`, run.RunID, value.Operation, value.NodeType, value.EstimatedRows, value.ActualRows, value.UsesIndex); err != nil {
 			return false, fmt.Errorf("save verification run plan summary: %w", err)
 		}
-	}
-	if err := transaction.Commit(); err != nil {
-		return false, fmt.Errorf("commit verification run result save: %w", err)
 	}
 
 	return true, nil
