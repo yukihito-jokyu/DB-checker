@@ -1455,13 +1455,33 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 			wantEventCount: 1,
 		},
 		{
-			name: "保存済み中断結果を終端イベントとして発行する",
+			name: "手動中断で保存された中断結果を終端イベントとして発行する",
 			run: domain.VerificationRun{
 				RunID:      "run-1",
 				ScenarioID: "scenario-1",
 				State:      "canceled",
 			},
 			wantEventName:  "verification:run:canceled",
+			wantEventCount: 1,
+		},
+		{
+			name: "timeoutで保存された中断結果を終端イベントとして発行する",
+			run: domain.VerificationRun{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+				State:      "canceled",
+			},
+			wantEventName:  "verification:run:canceled",
+			wantEventCount: 1,
+		},
+		{
+			name: "未知の終端結果は状態付きイベントとして発行する",
+			run: domain.VerificationRun{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+				State:      "unknown",
+			},
+			wantEventName:  "verification:run:unknown",
 			wantEventCount: 1,
 		},
 	}
@@ -1471,6 +1491,7 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 			var eventNames []string
 			var completedEventPayloads []VerificationRunCompletedEvent
 			var failedEventPayloads []VerificationRunFailedEvent
+			var canceledEventPayloads []VerificationRunCanceledEvent
 			var terminalEventPayloads []VerificationRunTerminalEvent
 			handler := NewAppHandler(applogger.NewWithWriter(&bytes.Buffer{}, slog.LevelDebug), config.NewStore(t.TempDir()), nil)
 			handler.eventEmitter = func(name string, payload any) {
@@ -1483,10 +1504,12 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 				switch event := payload.(type) {
 				case VerificationRunFailedEvent:
 					failedEventPayloads = append(failedEventPayloads, event)
+				case VerificationRunCanceledEvent:
+					canceledEventPayloads = append(canceledEventPayloads, event)
 				case VerificationRunTerminalEvent:
 					terminalEventPayloads = append(terminalEventPayloads, event)
 				default:
-					t.Errorf("event payload = %T, want VerificationRunFailedEvent or VerificationRunTerminalEvent", payload)
+					t.Errorf("event payload = %T, want VerificationRunFailedEvent, VerificationRunCanceledEvent, or VerificationRunTerminalEvent", payload)
 				}
 			}
 
@@ -1526,6 +1549,35 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 				}
 				if !reflect.DeepEqual(gotPayloadMap, wantPayloadMap) {
 					t.Errorf("completed event JSON payload = %#v, want %#v", gotPayloadMap, wantPayloadMap)
+				}
+
+				return
+			}
+			if tt.run.State == "canceled" {
+				if gotPayloadCount := len(canceledEventPayloads); gotPayloadCount != 1 {
+					t.Fatalf("canceled event payload count = %d, want 1", gotPayloadCount)
+				}
+				wantPayload := VerificationRunCanceledEvent{
+					RunID:      "run-1",
+					ScenarioID: "scenario-1",
+				}
+				if gotPayload := canceledEventPayloads[0]; gotPayload != wantPayload {
+					t.Errorf("canceled event payload = %#v, want %#v", gotPayload, wantPayload)
+				}
+				payloadJSON, err := json.Marshal(canceledEventPayloads[0])
+				if err != nil {
+					t.Fatalf("json.Marshal(canceled event payload) error = %v", err)
+				}
+				var gotPayloadMap map[string]any
+				if err := json.Unmarshal(payloadJSON, &gotPayloadMap); err != nil {
+					t.Fatalf("json.Unmarshal(canceled event payload) error = %v", err)
+				}
+				wantPayloadMap := map[string]any{
+					"runId":      "run-1",
+					"scenarioId": "scenario-1",
+				}
+				if !reflect.DeepEqual(gotPayloadMap, wantPayloadMap) {
+					t.Errorf("canceled event JSON payload = %#v, want %#v", gotPayloadMap, wantPayloadMap)
 				}
 
 				return
