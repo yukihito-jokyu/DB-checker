@@ -35,6 +35,7 @@ const (
 	CodeOperationCanceled           Code = "OPERATION_CANCELED"
 	CodeSQLRejected                 Code = "SQL_REJECTED"
 	CodeSQLExecutionFailed          Code = "SQL_EXECUTION_FAILED"
+	CodePlanLoadFailed              Code = "PLAN_LOAD_FAILED"
 	CodeLocalDatabaseRequired       Code = "LOCAL_DATABASE_REQUIRED"
 	CodeUnexpected                  Code = "UNEXPECTED"
 )
@@ -71,6 +72,7 @@ var defaultMessages = map[Code]message{ // #nosec G101 -- 利用者向けエラ�
 	CodeOperationCanceled:           "処理がキャンセルされました",
 	CodeSQLRejected:                 "この SQL は実行できません",
 	CodeSQLExecutionFailed:          "SQL の実行に失敗しました",
+	CodePlanLoadFailed:              "実行計画の取得に失敗しました",
 	CodeLocalDatabaseRequired:       "ローカルのデータベース接続だけを利用できます",
 	CodeUnexpected:                  "予期しないエラーが発生しました",
 }
