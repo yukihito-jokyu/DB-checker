@@ -76,6 +76,13 @@ type verificationScenarioHandlerWorkspaceStub struct {
 	deleteErr error
 }
 
+type verificationScenarioHandlerExecutionStub struct{}
+
+type verificationScenarioHandlerBlockingExecutionStub struct {
+	started chan<- struct{}
+	release <-chan struct{}
+}
+
 type verificationScenarioHandlerRunDetail struct {
 	run   domain.VerificationRun
 	found bool
@@ -832,6 +839,77 @@ func (s verificationScenarioHandlerProfilesStub) InspectSchema(context.Context, 
 	return s.schema, s.schemaErr
 }
 
+// 資格情報取得再現
+func (verificationScenarioHandlerExecutionStub) GetCredential(string) (string, bool, error) {
+	return "secret", true, nil
+}
+
+// スキーマ取得再現
+func (verificationScenarioHandlerExecutionStub) InspectSchema(context.Context, domain.Profile, string) (domain.Schema, error) {
+	return domain.Schema{
+		Tables: []domain.Table{
+			{
+				Namespace: "app",
+				Name:      "orders",
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "bigint",
+						IsPrimaryKey: true,
+					},
+				},
+			},
+			{
+				Namespace: "app",
+				Name:      "order_items",
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "bigint",
+						IsPrimaryKey: true,
+					},
+				},
+			},
+		},
+		ForeignKeys: []domain.ForeignKey{},
+	}, nil
+}
+
+// SQL実行再現
+func (verificationScenarioHandlerExecutionStub) ExecuteWorkspaceSQL(context.Context, domain.Profile, string, string, string, domain.WorkspaceSQLKind) (domain.WorkspaceSQLResult, error) {
+	return domain.WorkspaceSQLResult{
+		Rows: [][]any{},
+	}, nil
+}
+
+// 実行計画取得再現
+func (verificationScenarioHandlerExecutionStub) ExplainWorkspaceSQL(context.Context, domain.Profile, string, string, string) (string, error) {
+	return `{"query_block":{"table":{"table_name":"orders"}}}`, nil
+}
+
+// 資格情報取得待機再現
+func (s verificationScenarioHandlerBlockingExecutionStub) GetCredential(string) (string, bool, error) {
+	s.started <- struct{}{}
+	<-s.release
+
+	return "", false, nil
+}
+
+// スキーマ取得待機再現
+func (verificationScenarioHandlerBlockingExecutionStub) InspectSchema(context.Context, domain.Profile, string) (domain.Schema, error) {
+	return domain.Schema{}, nil
+}
+
+// SQL実行待機再現
+func (verificationScenarioHandlerBlockingExecutionStub) ExecuteWorkspaceSQL(context.Context, domain.Profile, string, string, string, domain.WorkspaceSQLKind) (domain.WorkspaceSQLResult, error) {
+	return domain.WorkspaceSQLResult{}, nil
+}
+
+// 実行計画取得待機再現
+func (verificationScenarioHandlerBlockingExecutionStub) ExplainWorkspaceSQL(context.Context, domain.Profile, string, string, string) (string, error) {
+	return "", nil
+}
+
 // シナリオ一覧取得再現
 func (s verificationScenarioHandlerRepositoryStub) ListVerificationScenarios(_ context.Context, _ string) ([]domain.VerificationScenarioSummary, error) {
 	return s.scenarios, s.err
@@ -936,6 +1014,11 @@ func (s verificationScenarioHandlerRepositoryStub) GetVerificationRun(_ context.
 // 検証実行結果保存再現
 func (verificationScenarioHandlerRepositoryStub) SaveVerificationRunResult(context.Context, string, domain.VerificationRun) (bool, error) {
 	return true, nil
+}
+
+// 実行終端化再現
+func (s verificationScenarioHandlerRepositoryStub) FinishVerificationRun(context.Context, string, domain.VerificationRun) (string, bool, error) {
+	return s.runDetail.State, s.runDetailFound, s.runDetailErr
 }
 
 // 実行中run取得再現
@@ -1131,6 +1214,289 @@ func TestAppHandlerStartVerificationRun(t *testing.T) {
 	}
 }
 
+// 検証実行非同期開始ハンドラー検証
+func TestAppHandlerStartVerificationRunAsyncExecution(t *testing.T) {
+	tests := []struct {
+		name       string
+		scenarioID string
+	}{
+		{
+			name:       "実行可能な場合は中断関数を登録して非同期実行する",
+			scenarioID: "scenario-1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
+			draft, err := domain.NewVerificationScenarioDraft("scenario", "orders", validCreateVerificationScenarioRequest().Definition)
+			if err != nil {
+				t.Fatalf("NewVerificationScenarioDraft() error = %v", err)
+			}
+			scenario, err := draft.NewVerificationScenario(tt.scenarioID, time.Now())
+			if err != nil {
+				t.Fatalf("NewVerificationScenario() error = %v", err)
+			}
+			started := make(chan struct{}, 1)
+			release := make(chan struct{})
+			t.Cleanup(func() {
+				close(release)
+			})
+			repository := verificationScenarioHandlerRepositoryStub{
+				scenario:          scenario,
+				found:             true,
+				currentFound:      true,
+				currentScenarioID: tt.scenarioID,
+				workspaceState:    "test",
+				workspaceName:     "db_checker_v_779652abb5a9870348734e110b77a35b34146f2a4ad409e4",
+				workspaceFound:    true,
+				runDetail: domain.VerificationRun{
+					State: "failed",
+				},
+				runDetailFound: true,
+			}
+			useCase := usecase.NewVerificationScenarioUseCaseWithExecution(
+				verificationScenarioHandlerProfilesStub{
+					profiles: []domain.Profile{profile},
+					activeID: stringPointer(profile.ID),
+				},
+				repository,
+				nil,
+				verificationScenarioHandlerBlockingExecutionStub{
+					started: started,
+					release: release,
+				},
+			)
+			handler := NewAppHandler(applogger.NewWithWriter(&bytes.Buffer{}, slog.LevelDebug), config.NewStore(t.TempDir()), nil, useCase)
+
+			got := handler.StartVerificationRun(tt.scenarioID)
+			if got.Error != nil {
+				t.Fatalf("StartVerificationRun() Error = %#v, want nil", got.Error)
+			}
+			if got.Data == nil {
+				t.Fatal("StartVerificationRun() Data = nil, want run ID response")
+			}
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("asynchronous execution did not start")
+			}
+
+			handler.verificationRunMu.Lock()
+			_, found := handler.verificationRunCancel[got.Data.RunID]
+			handler.verificationRunMu.Unlock()
+			if !found {
+				t.Error("verification run cancel function = absent, want registered")
+			}
+		})
+	}
+}
+
+// 検証実行進捗イベント発行検証
+func TestAppHandlerEmitVerificationRunProgress(t *testing.T) {
+	event := VerificationRunProgressEvent{
+		RunID:      "run-1",
+		ScenarioID: "scenario-1",
+		Phase:      "insert",
+		Completed:  3,
+		Total:      5,
+		Succeeded:  2,
+		Failed:     1,
+	}
+	tests := []struct {
+		name             string
+		configureEmitter bool
+		wantEventCount   int
+	}{
+		{
+			name:             "進捗イベントを発行する",
+			configureEmitter: true,
+			wantEventCount:   1,
+		},
+		{
+			name:           "イベント未設定でも安全に完了する",
+			wantEventCount: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var eventNames []string
+			var eventPayloads []VerificationRunProgressEvent
+			handler := &AppHandler{}
+			if tt.configureEmitter {
+				handler.eventEmitter = func(name string, payload any) {
+					eventNames = append(eventNames, name)
+					eventPayload, ok := payload.(VerificationRunProgressEvent)
+					if !ok {
+						t.Errorf("event payload = %T, want VerificationRunProgressEvent", payload)
+
+						return
+					}
+					eventPayloads = append(eventPayloads, eventPayload)
+				}
+			}
+
+			handler.emitVerificationRunProgress(event)
+
+			if gotEventCount := len(eventNames); gotEventCount != tt.wantEventCount {
+				t.Fatalf("emitted event count = %d, want %d", gotEventCount, tt.wantEventCount)
+			}
+			if !tt.configureEmitter {
+				return
+			}
+			if gotEventName := eventNames[0]; gotEventName != "verification:run:progress" {
+				t.Errorf("event name = %q, want %q", gotEventName, "verification:run:progress")
+			}
+			if gotPayloadCount := len(eventPayloads); gotPayloadCount != 1 {
+				t.Fatalf("event payload count = %d, want 1", gotPayloadCount)
+			}
+			if gotPayload := eventPayloads[0]; gotPayload != event {
+				t.Errorf("event payload = %#v, want %#v", gotPayload, event)
+			}
+		})
+	}
+}
+
+// 検証実行非同期処理確認
+func TestAppHandlerRunVerificationScenario(t *testing.T) {
+	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
+	request := validCreateVerificationScenarioRequest()
+	draft, err := domain.NewVerificationScenarioDraft(request.Name, request.PrimaryTable, request.Definition)
+	if err != nil {
+		t.Fatalf("NewVerificationScenarioDraft() error = %v", err)
+	}
+	scenario, err := draft.NewVerificationScenario("scenario-1", time.Now())
+	if err != nil {
+		t.Fatalf("NewVerificationScenario() error = %v", err)
+	}
+	repository := verificationScenarioHandlerRepositoryStub{
+		scenario:       scenario,
+		found:          true,
+		workspaceState: "test",
+		workspaceName:  "verification",
+		workspaceFound: true,
+		runState:       "prepared",
+		runFound:       true,
+		updateRunFound: true,
+		runDetail: domain.VerificationRun{
+			State: "succeeded",
+		},
+		runDetailFound: true,
+	}
+	useCase := usecase.NewVerificationScenarioUseCaseWithExecution(
+		verificationScenarioHandlerProfilesStub{
+			profiles: []domain.Profile{
+				profile,
+			},
+			activeID: stringPointer(profile.ID),
+		},
+		repository,
+		nil,
+		verificationScenarioHandlerExecutionStub{},
+	)
+	var names []string
+	handler := NewAppHandler(applogger.NewWithWriter(&bytes.Buffer{}, slog.LevelDebug), config.NewStore(t.TempDir()), nil, useCase)
+	handler.eventEmitter = func(name string, _ any) {
+		names = append(names, name)
+	}
+	handler.verificationRunCancel["run-1"] = func() {}
+
+	handler.runVerificationScenario(context.Background(), scenario.ID, "run-1")
+
+	if gotNames := len(names); gotNames == 0 {
+		t.Fatal("emitted event count = 0, want progress and terminal events")
+	}
+	if gotEventName := names[0]; gotEventName != "verification:run:progress" {
+		t.Errorf("first event = %q, want %q", gotEventName, "verification:run:progress")
+	}
+	if gotEventName := names[len(names)-1]; gotEventName != "verification:run:succeeded" {
+		t.Errorf("terminal event = %q, want %q", gotEventName, "verification:run:succeeded")
+	}
+	if _, found := handler.verificationRunCancel["run-1"]; found {
+		t.Error("verification run cancel function remains, want removed")
+	}
+}
+
+// 検証実行終端イベント発行検証
+func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
+	tests := []struct {
+		name           string
+		run            domain.VerificationRun
+		err            error
+		wantEventName  string
+		wantEventCount int
+	}{
+		{
+			name: "保存済み成功結果を終端イベントとして発行する",
+			run: domain.VerificationRun{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+				State:      "succeeded",
+			},
+			wantEventName:  "verification:run:succeeded",
+			wantEventCount: 1,
+		},
+		{
+			name:           "終端化失敗時は終端イベントを発行しない",
+			err:            errors.New("terminal persistence failed"),
+			wantEventCount: 0,
+		},
+		{
+			name: "保存済み失敗結果を終端イベントとして発行する",
+			run: domain.VerificationRun{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+				State:      "failed",
+			},
+			err:            apperr.New(apperr.CodeVerificationRunFailed),
+			wantEventName:  "verification:run:failed",
+			wantEventCount: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var eventNames []string
+			var eventPayloads []VerificationRunTerminalEvent
+			handler := NewAppHandler(applogger.NewWithWriter(&bytes.Buffer{}, slog.LevelDebug), config.NewStore(t.TempDir()), nil)
+			handler.eventEmitter = func(name string, payload any) {
+				eventNames = append(eventNames, name)
+				event, ok := payload.(VerificationRunTerminalEvent)
+				if !ok {
+					t.Errorf("event payload = %T, want VerificationRunTerminalEvent", payload)
+
+					return
+				}
+				eventPayloads = append(eventPayloads, event)
+			}
+
+			handler.emitVerificationRunTerminal(tt.run, tt.err)
+
+			if gotEventCount := len(eventNames); gotEventCount != tt.wantEventCount {
+				t.Fatalf("emitted event count = %d, want %d", gotEventCount, tt.wantEventCount)
+			}
+			if tt.wantEventCount == 0 {
+				return
+			}
+			if gotEventName := eventNames[0]; gotEventName != tt.wantEventName {
+				t.Errorf("event name = %q, want %q", gotEventName, tt.wantEventName)
+			}
+			if gotPayloadCount := len(eventPayloads); gotPayloadCount != 1 {
+				t.Fatalf("event payload count = %d, want 1", gotPayloadCount)
+			}
+			wantPayload := VerificationRunTerminalEvent{
+				RunID:      "run-1",
+				ScenarioID: "scenario-1",
+				State:      tt.run.State,
+			}
+			if gotPayload := eventPayloads[0]; gotPayload != wantPayload {
+				t.Errorf("event payload = %#v, want %#v", gotPayload, wantPayload)
+			}
+		})
+	}
+}
+
 // 検証実行中断受付ハンドラー検証
 func TestAppHandlerCancelVerificationRun(t *testing.T) {
 	profile := newTestProfile(t, "profile-1", domain.DBTypeMySQL)
@@ -1141,6 +1507,7 @@ func TestAppHandlerCancelVerificationRun(t *testing.T) {
 		runID      string
 		wantCode   apperr.Code
 		sensitive  string
+		cancelFunc bool
 	}{
 		{
 			name:       "未注入ユースケースを安全な失敗で返す",
@@ -1165,13 +1532,14 @@ func TestAppHandlerCancelVerificationRun(t *testing.T) {
 			sensitive: "super-secret",
 		},
 		{
-			name: "中断受付結果をDTOで返す",
+			name: "登録済み中断関数を実行して中断受付結果をDTOで返す",
 			repository: verificationScenarioHandlerRepositoryStub{
 				runFound:       true,
 				runState:       "running",
 				updateRunFound: true,
 			},
-			runID: "run-1",
+			runID:      "run-1",
+			cancelFunc: true,
 		},
 	}
 
@@ -1190,6 +1558,13 @@ func TestAppHandlerCancelVerificationRun(t *testing.T) {
 
 			var output bytes.Buffer
 			handler := NewAppHandler(applogger.NewWithWriter(&output, slog.LevelDebug), config.NewStore(t.TempDir()), nil, scenarioUseCase)
+			var canceled chan struct{}
+			if tt.cancelFunc {
+				canceled = make(chan struct{})
+				handler.verificationRunCancel[tt.runID] = func() {
+					close(canceled)
+				}
+			}
 			got := handler.CancelVerificationRun(tt.runID)
 			if tt.wantCode != "" {
 				if got.Data != nil {
@@ -1221,6 +1596,13 @@ func TestAppHandlerCancelVerificationRun(t *testing.T) {
 			}
 			if got.Data.State != "canceling" {
 				t.Errorf("Data.State = %q, want %q", got.Data.State, "canceling")
+			}
+			if tt.cancelFunc {
+				select {
+				case <-canceled:
+				default:
+					t.Error("registered cancel function was not called")
+				}
 			}
 		})
 	}
