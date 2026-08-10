@@ -3,6 +3,7 @@ package wails
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"reflect"
@@ -1410,8 +1411,8 @@ func TestAppHandlerRunVerificationScenario(t *testing.T) {
 	if gotEventName := names[0]; gotEventName != "verification:run:progress" {
 		t.Errorf("first event = %q, want %q", gotEventName, "verification:run:progress")
 	}
-	if gotEventName := names[len(names)-1]; gotEventName != "verification:run:succeeded" {
-		t.Errorf("terminal event = %q, want %q", gotEventName, "verification:run:succeeded")
+	if gotEventName := names[len(names)-1]; gotEventName != "verification:run:completed" {
+		t.Errorf("terminal event = %q, want %q", gotEventName, "verification:run:completed")
 	}
 	if _, found := handler.verificationRunCancel["run-1"]; found {
 		t.Error("verification run cancel function remains, want removed")
@@ -1434,7 +1435,7 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 				ScenarioID: "scenario-1",
 				State:      "succeeded",
 			},
-			wantEventName:  "verification:run:succeeded",
+			wantEventName:  "verification:run:completed",
 			wantEventCount: 1,
 		},
 		{
@@ -1458,10 +1459,16 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var eventNames []string
+			var completedEventPayloads []VerificationRunCompletedEvent
 			var eventPayloads []VerificationRunTerminalEvent
 			handler := NewAppHandler(applogger.NewWithWriter(&bytes.Buffer{}, slog.LevelDebug), config.NewStore(t.TempDir()), nil)
 			handler.eventEmitter = func(name string, payload any) {
 				eventNames = append(eventNames, name)
+				if event, ok := payload.(VerificationRunCompletedEvent); ok {
+					completedEventPayloads = append(completedEventPayloads, event)
+
+					return
+				}
 				event, ok := payload.(VerificationRunTerminalEvent)
 				if !ok {
 					t.Errorf("event payload = %T, want VerificationRunTerminalEvent", payload)
@@ -1481,6 +1488,35 @@ func TestAppHandlerEmitVerificationRunTerminal(t *testing.T) {
 			}
 			if gotEventName := eventNames[0]; gotEventName != tt.wantEventName {
 				t.Errorf("event name = %q, want %q", gotEventName, tt.wantEventName)
+			}
+			if tt.run.State == "succeeded" {
+				if gotPayloadCount := len(completedEventPayloads); gotPayloadCount != 1 {
+					t.Fatalf("completed event payload count = %d, want 1", gotPayloadCount)
+				}
+				wantPayload := VerificationRunCompletedEvent{
+					RunID:      "run-1",
+					ScenarioID: "scenario-1",
+				}
+				if gotPayload := completedEventPayloads[0]; gotPayload != wantPayload {
+					t.Errorf("completed event payload = %#v, want %#v", gotPayload, wantPayload)
+				}
+				payloadJSON, err := json.Marshal(completedEventPayloads[0])
+				if err != nil {
+					t.Fatalf("json.Marshal(completed event payload) error = %v", err)
+				}
+				var gotPayloadMap map[string]any
+				if err := json.Unmarshal(payloadJSON, &gotPayloadMap); err != nil {
+					t.Fatalf("json.Unmarshal(completed event payload) error = %v", err)
+				}
+				wantPayloadMap := map[string]any{
+					"runId":      "run-1",
+					"scenarioId": "scenario-1",
+				}
+				if !reflect.DeepEqual(gotPayloadMap, wantPayloadMap) {
+					t.Errorf("completed event JSON payload = %#v, want %#v", gotPayloadMap, wantPayloadMap)
+				}
+
+				return
 			}
 			if gotPayloadCount := len(eventPayloads); gotPayloadCount != 1 {
 				t.Fatalf("event payload count = %d, want 1", gotPayloadCount)
