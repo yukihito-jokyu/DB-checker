@@ -60,6 +60,8 @@ Wails 標準構成を維持し、Wails 依存は `handler/wails` と起動部分
 - 単一リソースや単一状態の読み取りは `GetX`、複数件の読み取りは `ListX` にする。
 - Wails の成功・失敗レスポンスは原則として `Response[T]` の `data` / `error` 形式に統一する。
 - frontend へ返す Error DTO は `code` / `message` を持ち、`apperr` から `handler/wails` で変換する。
+- `Bind` する handler の公開メソッドは Wails binding として frontend に公開される。起動設定や依存注入には公開 setter を追加せず、コンストラクタ注入または handler 外の起動境界を使う。
+- handler の公開メソッドを追加・変更した場合は `task generate` 後に生成された `frontend/wailsjs/go` の差分を確認し、意図しない binding が増えていないことを確認する。
 - 短時間で完了する Binding に cancellation 用の仕組みを先取りで追加しない。
 - DB 接続、スキーマ取得、データ取得など時間が読めない処理では、`usecase` / `repository` の I/O 系メソッドに `context.Context` を渡す。
 - `context.Canceled` は `OPERATION_CANCELED`、`context.DeadlineExceeded` は `OPERATION_TIMEOUT` に変換する。
