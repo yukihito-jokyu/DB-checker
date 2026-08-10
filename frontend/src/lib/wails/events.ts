@@ -4,6 +4,13 @@ export type WailsEventHandler<TPayload = unknown> = (payload: TPayload) => void;
 
 export type WailsEventUnsubscribe = () => void;
 
+export type WailsEventAdapter = {
+  subscribe: <TPayload>(
+    eventName: string,
+    handler: WailsEventHandler<TPayload>,
+  ) => WailsEventUnsubscribe;
+};
+
 /** Wails Events の購読を開始し、解除関数を返す。 */
 export function subscribeWailsEvent<TPayload = unknown>(
   eventName: string,
@@ -13,3 +20,8 @@ export function subscribeWailsEvent<TPayload = unknown>(
     handler(payload);
   });
 }
+
+/** 標準の Wails Events adapter。 */
+export const wailsEventAdapter: WailsEventAdapter = {
+  subscribe: subscribeWailsEvent,
+};
