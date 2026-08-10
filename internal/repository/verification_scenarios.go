@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -47,7 +46,7 @@ func (r *VerificationWorkspaceRepository) CreateWorkspace(ctx context.Context, p
 	if !verificationWorkspaceIdentifier.MatchString(workspaceName) {
 		return fmt.Errorf("invalid verification workspace identifier")
 	}
-	if !isVerificationWorkspaceHost(profile.Host) {
+	if !domain.IsLocalDatabaseHost(profile.Host) {
 		return errors.New("verification workspace host is not allowed")
 	}
 
@@ -384,7 +383,7 @@ func (r *VerificationWorkspaceRepository) DeleteWorkspace(ctx context.Context, p
 	if !verificationWorkspaceIdentifier.MatchString(workspaceName) {
 		return fmt.Errorf("invalid verification workspace identifier")
 	}
-	if !isVerificationWorkspaceHost(profile.Host) {
+	if !domain.IsLocalDatabaseHost(profile.Host) {
 		return errors.New("verification workspace host is not allowed")
 	}
 
@@ -408,13 +407,6 @@ func (r *VerificationWorkspaceRepository) DeleteWorkspace(ctx context.Context, p
 	}
 
 	return nil
-}
-
-// 検証先接続先判定
-func isVerificationWorkspaceHost(host string) bool {
-	ip := net.ParseIP(host)
-
-	return ip != nil && ip.IsLoopback()
 }
 
 // 検証先識別子引用
