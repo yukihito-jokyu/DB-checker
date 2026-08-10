@@ -8,6 +8,7 @@ export type ConnectionProfileData = {
   database: string;
   schema?: string;
   user: string;
+  password?: string;
 };
 
 export const postgresProfile: ConnectionProfileData = {

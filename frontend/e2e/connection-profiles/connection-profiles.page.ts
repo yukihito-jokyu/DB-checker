@@ -46,6 +46,9 @@ export class ConnectionProfilesPage {
       await dialog.getByLabel("スキーマ").fill(profile.schema ?? "public");
     }
     await dialog.getByLabel("ユーザー名").fill(profile.user);
+    if (profile.password) {
+      await dialog.getByLabel("パスワード（任意）").fill(profile.password);
+    }
   }
 
   async save(dialog: Locator) {
