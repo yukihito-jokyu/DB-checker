@@ -10,10 +10,6 @@ export function CancelVerificationRun(arg1) {
   return window['go']['wails']['AppHandler']['CancelVerificationRun'](arg1);
 }
 
-export function CheckProfiles() {
-  return window['go']['wails']['AppHandler']['CheckProfiles']();
-}
-
 export function CompareVerificationRuns(arg1) {
   return window['go']['wails']['AppHandler']['CompareVerificationRuns'](arg1);
 }
@@ -110,10 +106,6 @@ export function LoadFlowState() {
   return window['go']['wails']['AppHandler']['LoadFlowState']();
 }
 
-export function PrepareVerificationRun(arg1) {
-  return window['go']['wails']['AppHandler']['PrepareVerificationRun'](arg1);
-}
-
 export function PreviewVerificationRun(arg1) {
   return window['go']['wails']['AppHandler']['PreviewVerificationRun'](arg1);
 }
@@ -132,10 +124,6 @@ export function StartVerificationRun(arg1) {
 
 export function UpdateTableCell(arg1) {
   return window['go']['wails']['AppHandler']['UpdateTableCell'](arg1);
-}
-
-export function UpdateVerificationRunState(arg1) {
-  return window['go']['wails']['AppHandler']['UpdateVerificationRunState'](arg1);
 }
 
 export function UpdateVerificationScenario(arg1) {
