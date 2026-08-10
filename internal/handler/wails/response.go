@@ -244,6 +244,11 @@ type VerificationRunFailedEventError struct {
 	Message string `json:"message"`
 }
 
+type VerificationRunCanceledEvent struct {
+	RunID      string `json:"runId"`
+	ScenarioID string `json:"scenarioId"`
+}
+
 type VerificationRunTerminalEvent struct {
 	RunID      string `json:"runId"`
 	ScenarioID string `json:"scenarioId"`
