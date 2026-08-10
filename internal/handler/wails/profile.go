@@ -8,23 +8,6 @@ import (
 	apperr "github.com/yukihito-jokyu/DB-checker/internal/errors"
 )
 
-// 接続プロファイル確認
-func (h *AppHandler) CheckProfiles() Response[ProfileCheckResponse] {
-	h.logger.Info(context.Background(), "profile check requested", slog.String("operation", "profile_check"))
-
-	profiles, _, err := h.appUseCase.LoadProfiles()
-	if err != nil {
-		h.logger.Error(context.Background(), "profile check failed", err, slog.String("operation", "profile_check"))
-
-		return Fail[ProfileCheckResponse](err)
-	}
-
-	return OK(ProfileCheckResponse{
-		Valid:        true,
-		ProfileCount: len(profiles),
-	})
-}
-
 // フロー状態取得
 func (h *AppHandler) LoadFlowState() Response[FlowStateResponse] {
 	h.logger.Info(context.Background(), "flow state requested", slog.String("operation", "flow_state_load"))
