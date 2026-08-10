@@ -9,6 +9,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 	apperr "github.com/yukihito-jokyu/DB-checker/internal/errors"
 	wailshandler "github.com/yukihito-jokyu/DB-checker/internal/handler/wails"
 	applogger "github.com/yukihito-jokyu/DB-checker/internal/logger"
@@ -43,7 +44,13 @@ func main() {
 	verificationWorkspaceRepository := repository.NewVerificationWorkspaceRepository(appRepository)
 	verificationScenarioUseCase := usecase.NewVerificationScenarioUseCaseWithPreview(appRepository, verificationScenarioRepository, appRepository, verificationWorkspaceRepository)
 	workspaceSQLUseCase := usecase.NewWorkspaceSQLUseCase(repository.NewWorkspaceSQLRepository(appRepository, verificationScenarioRepository))
-	appHandler := wailshandler.NewAppHandlerWithUseCases(logger, configStore, appUseCase, verificationScenarioUseCase, workspaceSQLUseCase)
+	appHandler := wailshandler.NewAppHandlerWithUseCases(logger, configStore, appUseCase, verificationScenarioUseCase, workspaceSQLUseCase, func(name string, payload any) {
+		if app.ctx == nil {
+			return
+		}
+
+		runtime.EventsEmit(app.ctx, name, payload)
+	})
 
 	err = wails.Run(&options.App{
 		Title:  "DB-checker",
