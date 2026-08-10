@@ -1,8 +1,11 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"strconv"
 
 	pg_query "github.com/pganalyze/pg_query_go/v6"
 	"github.com/xwb1989/sqlparser"
@@ -29,6 +32,24 @@ type WorkspaceSQLResult struct {
 	AffectedRows int64
 	ElapsedMS    int64
 	Truncated    bool
+}
+
+// 実行計画
+type ExecutionPlan struct {
+	Nodes   []ExecutionPlanNode
+	RawPlan string
+}
+
+// 実行計画ノード
+type ExecutionPlanNode struct {
+	NodeType      string
+	TableName     string
+	IndexName     *string
+	EstimatedRows *float64
+	ActualRows    *float64
+	EstimatedCost *float64
+	ActualTimeMS  *float64
+	Children      []ExecutionPlanNode
 }
 
 // ワークスペースSQL検証
@@ -79,6 +100,211 @@ func ValidateWorkspaceSQL(dbType DBType, query, namespace string) (WorkspaceSQLK
 	}
 
 	return kind, nil
+}
+
+// ワークスペース実行計画SQL検証
+func ValidateWorkspaceExplainSQL(dbType DBType, query, namespace string) error {
+	kind, err := ValidateWorkspaceSQL(dbType, query, namespace)
+	if err != nil || kind != WorkspaceSQLSelect {
+		return ErrWorkspaceSQLRejected
+	}
+
+	return nil
+}
+
+// 実行計画正規化
+func NormalizeExecutionPlan(dbType DBType, rawPlan string) (ExecutionPlan, error) {
+	if rawPlan == "" {
+		return ExecutionPlan{}, errors.New("empty execution plan")
+	}
+	if dbType == DBTypePostgres {
+		return normalizePostgresExecutionPlan(rawPlan)
+	}
+
+	return normalizeMySQLExecutionPlan(rawPlan)
+}
+
+// PostgreSQL実行計画正規化
+func normalizePostgresExecutionPlan(rawPlan string) (ExecutionPlan, error) {
+	var values []map[string]any
+	if err := json.Unmarshal([]byte(rawPlan), &values); err != nil {
+		return ExecutionPlan{}, fmt.Errorf("decode postgres execution plan: %w", err)
+	}
+	if len(values) != 1 {
+		return ExecutionPlan{}, errors.New("postgres execution plan has invalid root count")
+	}
+	root, ok := values[0]["Plan"].(map[string]any)
+	if !ok {
+		return ExecutionPlan{}, errors.New("postgres execution plan has no root")
+	}
+
+	return ExecutionPlan{Nodes: []ExecutionPlanNode{normalizePostgresExecutionPlanNode(root)}, RawPlan: rawPlan}, nil
+}
+
+// PostgreSQL実行計画ノード正規化
+func normalizePostgresExecutionPlanNode(value map[string]any) ExecutionPlanNode {
+	node := ExecutionPlanNode{
+		NodeType:      executionPlanString(value, "Node Type"),
+		TableName:     executionPlanString(value, "Relation Name"),
+		IndexName:     executionPlanOptionalString(value, "Index Name"),
+		EstimatedRows: executionPlanNumber(value, "Plan Rows"),
+		ActualRows:    executionPlanNumber(value, "Actual Rows"),
+		EstimatedCost: executionPlanNumber(value, "Total Cost"),
+		ActualTimeMS:  executionPlanNumber(value, "Actual Total Time"),
+	}
+	for _, child := range executionPlanMaps(value["Plans"]) {
+		node.Children = append(node.Children, normalizePostgresExecutionPlanNode(child))
+	}
+
+	return node
+}
+
+// MySQL実行計画正規化
+func normalizeMySQLExecutionPlan(rawPlan string) (ExecutionPlan, error) {
+	var root map[string]any
+	if err := json.Unmarshal([]byte(rawPlan), &root); err != nil {
+		return ExecutionPlan{}, fmt.Errorf("decode mysql execution plan: %w", err)
+	}
+	queryBlock, ok := root["query_block"].(map[string]any)
+	if !ok {
+		return ExecutionPlan{}, errors.New("mysql execution plan has no query block")
+	}
+	nodes := normalizeMySQLExecutionPlanNodes(queryBlock)
+	if len(nodes) == 0 {
+		return ExecutionPlan{}, errors.New("mysql execution plan has no nodes")
+	}
+
+	return ExecutionPlan{Nodes: nodes, RawPlan: rawPlan}, nil
+}
+
+// MySQL実行計画ノード正規化
+func normalizeMySQLExecutionPlanNodes(value any) []ExecutionPlanNode {
+	mapValue, ok := value.(map[string]any)
+	if !ok {
+		values, ok := value.([]any)
+		if !ok {
+			return nil
+		}
+		var nodes []ExecutionPlanNode
+		for _, item := range values {
+			nodes = append(nodes, normalizeMySQLExecutionPlanNodes(item)...)
+		}
+
+		return nodes
+	}
+	if tableName := executionPlanString(mapValue, "table_name"); tableName != "" {
+		node := ExecutionPlanNode{
+			NodeType:      executionPlanStringOr(mapValue, "access_type", "table"),
+			TableName:     tableName,
+			IndexName:     executionPlanOptionalString(mapValue, "key"),
+			EstimatedRows: executionPlanNumberOr(mapValue, "rows_examined_per_scan", "rows_produced_per_join"),
+			EstimatedCost: executionPlanCost(mapValue),
+		}
+		for _, key := range mysqlExecutionPlanChildKeys {
+			node.Children = append(node.Children, normalizeMySQLExecutionPlanNodes(mapValue[key])...)
+		}
+
+		return []ExecutionPlanNode{node}
+	}
+	if executionPlanString(mapValue, "message") != "" {
+		return []ExecutionPlanNode{{NodeType: "message"}}
+	}
+	var nodes []ExecutionPlanNode
+	for _, key := range mysqlExecutionPlanChildKeys {
+		nodes = append(nodes, normalizeMySQLExecutionPlanNodes(mapValue[key])...)
+	}
+
+	return nodes
+}
+
+var mysqlExecutionPlanChildKeys = []string{
+	"table",
+	"nested_loop",
+	"grouping_operation",
+	"ordering_operation",
+	"duplicates_removal",
+	"windowing",
+	"materialized_from_subquery",
+	"attached_subqueries",
+}
+
+// 実行計画文字列取得
+func executionPlanString(value map[string]any, key string) string {
+	result, _ := value[key].(string)
+
+	return result
+}
+
+// 実行計画文字列既定値取得
+func executionPlanStringOr(value map[string]any, key, defaultValue string) string {
+	if result := executionPlanString(value, key); result != "" {
+		return result
+	}
+
+	return defaultValue
+}
+
+// 実行計画任意文字列取得
+func executionPlanOptionalString(value map[string]any, key string) *string {
+	result := executionPlanString(value, key)
+	if result == "" {
+		return nil
+	}
+
+	return &result
+}
+
+// 実行計画数値取得
+func executionPlanNumber(value map[string]any, key string) *float64 {
+	switch result := value[key].(type) {
+	case float64:
+		return &result
+	case string:
+		parsed, err := strconv.ParseFloat(result, 64)
+		if err == nil {
+			return &parsed
+		}
+	}
+
+	return nil
+}
+
+// 実行計画代替数値取得
+func executionPlanNumberOr(value map[string]any, keys ...string) *float64 {
+	for _, key := range keys {
+		if result := executionPlanNumber(value, key); result != nil {
+			return result
+		}
+	}
+
+	return nil
+}
+
+// MySQL実行計画コスト取得
+func executionPlanCost(value map[string]any) *float64 {
+	cost, ok := value["cost_info"].(map[string]any)
+	if !ok {
+		return nil
+	}
+
+	return executionPlanNumberOr(cost, "prefix_cost", "query_cost", "read_cost")
+}
+
+// 実行計画マップ配列取得
+func executionPlanMaps(value any) []map[string]any {
+	values, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	result := make([]map[string]any, 0, len(values))
+	for _, item := range values {
+		mapValue, ok := item.(map[string]any)
+		if ok {
+			result = append(result, mapValue)
+		}
+	}
+
+	return result
 }
 
 // PostgreSQLワークスペースSQL検証

@@ -27,6 +27,7 @@ type workspaceSQLApplicationStub struct {
 	executeWorkspace  string
 	executeQuery      string
 	executeKind       domain.WorkspaceSQLKind
+	explainPlan       string
 }
 
 // 接続プロファイル読込再現
@@ -53,6 +54,17 @@ func (s *workspaceSQLApplicationStub) ExecuteWorkspaceSQL(ctx context.Context, p
 	s.executeKind = kind
 
 	return s.executeResult, nil
+}
+
+// 実行計画取得再現
+func (s *workspaceSQLApplicationStub) ExplainWorkspaceSQL(ctx context.Context, profile domain.Profile, credential, workspaceName, query string) (string, error) {
+	s.executeContext = ctx
+	s.executeProfile = profile
+	s.executeCredential = credential
+	s.executeWorkspace = workspaceName
+	s.executeQuery = query
+
+	return s.explainPlan, nil
 }
 
 type workspaceSQLStateStub struct {
@@ -95,6 +107,7 @@ func TestWorkspaceSQLRepositoryDelegates(t *testing.T) {
 		executeResult: domain.WorkspaceSQLResult{
 			AffectedRows: 2,
 		},
+		explainPlan: `{"query_block":{"table":{"table_name":"users"}}}`,
 	}
 	state := &workspaceSQLStateStub{}
 	repository := NewWorkspaceSQLRepository(application, state)
@@ -178,6 +191,21 @@ func TestWorkspaceSQLRepositoryDelegates(t *testing.T) {
 				}
 				if application.executeContext != ctx || application.executeProfile != profile || application.executeCredential != "secret" || application.executeWorkspace != "workspace-1" || application.executeQuery != "SELECT 1" || application.executeKind != domain.WorkspaceSQLSelect {
 					t.Errorf("execute arguments = (%v, %#v, %q, %q, %q, %q), want (%v, %#v, %q, %q, %q, %q)", application.executeContext, application.executeProfile, application.executeCredential, application.executeWorkspace, application.executeQuery, application.executeKind, ctx, profile, "secret", "workspace-1", "SELECT 1", domain.WorkspaceSQLSelect)
+				}
+			},
+		},
+		{
+			name: "実行計画取得を委譲する",
+			call: func() {
+				plan, err := repository.ExplainWorkspaceSQL(ctx, profile, "secret", "workspace-1", "SELECT 1")
+				if err != nil {
+					t.Errorf("ExplainWorkspaceSQL() error = %v, want nil", err)
+				}
+				if got := plan; got != application.explainPlan {
+					t.Errorf("ExplainWorkspaceSQL() = %q, want %q", got, application.explainPlan)
+				}
+				if application.executeContext != ctx || application.executeProfile != profile || application.executeCredential != "secret" || application.executeWorkspace != "workspace-1" || application.executeQuery != "SELECT 1" {
+					t.Errorf("explain arguments = (%v, %#v, %q, %q, %q), want (%v, %#v, %q, %q, %q)", application.executeContext, application.executeProfile, application.executeCredential, application.executeWorkspace, application.executeQuery, ctx, profile, "secret", "workspace-1", "SELECT 1")
 				}
 			},
 		},
@@ -540,6 +568,131 @@ func TestAppRepositoryExecuteWorkspaceSQLPostgresSearchPath(t *testing.T) {
 				t.Fatalf("ExecuteWorkspaceSQL() error = %v, want error %v", err, tt.wantErr)
 			}
 			assertInspectionQueriesConsumed(t, scenario)
+		})
+	}
+}
+
+// ワークスペース実行計画取得
+func TestAppRepositoryExplainWorkspaceSQL(t *testing.T) {
+	mysqlProfile := connectionTestProfile(t, domain.DBTypeMySQL)
+	mysqlProfile.Host = "127.0.0.1"
+	postgresProfile := connectionTestProfile(t, domain.DBTypePostgres)
+	postgresProfile.Host = "127.0.0.1"
+	originalOpenDatabase := openDatabase
+	t.Cleanup(func() { openDatabase = originalOpenDatabase })
+	tests := []struct {
+		name      string
+		profile   domain.Profile
+		workspace string
+		query     string
+		responses []inspectionTestResponse
+		openErr   error
+		cancel    bool
+		wantPlan  string
+		wantErr   bool
+	}{
+		{
+			name: "リモート接続先を拒否する",
+			profile: domain.Profile{
+				Host: "192.0.2.1",
+			},
+			query:   "SELECT 1",
+			wantErr: true,
+		},
+		{
+			name:    "DBオープン失敗を返す",
+			profile: mysqlProfile,
+			query:   "SELECT 1",
+			openErr: errors.New("open failed"),
+			wantErr: true,
+		},
+		{
+			name:    "接続取得失敗を返す",
+			profile: mysqlProfile,
+			query:   "SELECT 1",
+			cancel:  true,
+			wantErr: true,
+		},
+		{
+			name:      "MySQLの検証ワークスペース計画を取得する",
+			profile:   mysqlProfile,
+			workspace: "verification_case",
+			query:     "SELECT 1",
+			responses: []inspectionTestResponse{{
+				query:   "EXPLAIN FORMAT=JSON SELECT 1",
+				columns: []string{"EXPLAIN"},
+				values:  [][]driver.Value{{`{"query_block":{"message":"No tables used"}}`}},
+				errorAt: -1,
+			}},
+			wantPlan: `{"query_block":{"message":"No tables used"}}`,
+		},
+		{
+			name:    "MySQLの計画取得失敗を返す",
+			profile: mysqlProfile,
+			query:   "SELECT 1",
+			responses: []inspectionTestResponse{{
+				query: "EXPLAIN FORMAT=JSON SELECT 1",
+				err:   errors.New("query failed"),
+			}},
+			wantErr: true,
+		},
+		{
+			name:      "PostgreSQLの検索パス設定後に計画を取得する",
+			profile:   postgresProfile,
+			workspace: "verification_case",
+			query:     "SELECT 1",
+			responses: []inspectionTestResponse{
+				{query: "SET search_path TO \"verification_case\""},
+				{
+					query:   "EXPLAIN (FORMAT JSON) SELECT 1",
+					columns: []string{"QUERY PLAN"},
+					values:  [][]driver.Value{{`[{"Plan":{"Node Type":"Result"}}]`}},
+					errorAt: -1,
+				},
+			},
+			wantPlan: `[{"Plan":{"Node Type":"Result"}}]`,
+		},
+		{
+			name:      "PostgreSQLの検索パス設定失敗を返す",
+			profile:   postgresProfile,
+			workspace: "verification_case",
+			query:     "SELECT 1",
+			responses: []inspectionTestResponse{{
+				query: "SET search_path TO \"verification_case\"",
+				err:   errors.New("search path failed"),
+			}},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var scenario *inspectionTestScenario
+			if tt.openErr != nil {
+				openDatabase = func(string, string) (*sql.DB, error) { return nil, tt.openErr }
+			} else {
+				database, testScenario := newInspectionTestDatabase(t, tt.responses)
+				scenario = testScenario
+				openDatabase = func(string, string) (*sql.DB, error) { return database, nil }
+			}
+			ctx := context.Background()
+			if tt.cancel {
+				canceled, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = canceled
+			}
+
+			plan, err := NewAppRepository(nil).ExplainWorkspaceSQL(ctx, tt.profile, "secret", tt.workspace, tt.query)
+			if gotErr := err != nil; gotErr != tt.wantErr {
+				t.Fatalf("ExplainWorkspaceSQL() error = %v, want error %v", err, tt.wantErr)
+			}
+			if !tt.wantErr {
+				if got := plan; got != tt.wantPlan {
+					t.Errorf("ExplainWorkspaceSQL() = %q, want %q", got, tt.wantPlan)
+				}
+			}
+			if scenario != nil {
+				assertInspectionQueriesConsumed(t, scenario)
+			}
 		})
 	}
 }

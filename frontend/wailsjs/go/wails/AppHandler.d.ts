@@ -26,6 +26,8 @@ export function ExecuteWorkspaceSQL(arg1:wails.ExecuteWorkspaceSQLRequest):Promi
 
 export function ExitVerificationWorkspace():Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationWorkspaceResponse_>;
 
+export function ExplainWorkspaceSQL(arg1:wails.ExecuteWorkspaceSQLRequest):Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ExecutionPlanResponse_>;
+
 export function GetConfig():Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ConfigResponse_>;
 
 export function GetDatabaseSchema():Promise<wails.Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_DatabaseSchemaResponse_>;

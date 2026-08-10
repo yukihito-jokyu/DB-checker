@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"testing"
 
 	pg_query "github.com/pganalyze/pg_query_go/v6"
@@ -206,6 +207,179 @@ func TestValidatePostgresWorkspaceSQL(t *testing.T) {
 				t.Errorf("validatePostgresWorkspaceSQL() = %q, want %q", gotKind, tt.wantKind)
 			}
 		})
+	}
+}
+
+// ワークスペース実行計画SQL検証
+func TestValidateWorkspaceExplainSQL(t *testing.T) {
+	tests := []struct {
+		name    string
+		dbType  DBType
+		query   string
+		wantErr error
+	}{
+		{
+			name:   "SELECTを許可する",
+			dbType: DBTypeMySQL,
+			query:  "SELECT * FROM users",
+		},
+		{
+			name:    "更新SQLを拒否する",
+			dbType:  DBTypeMySQL,
+			query:   "UPDATE users SET name = 'updated'",
+			wantErr: ErrWorkspaceSQLRejected,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateWorkspaceExplainSQL(tt.dbType, tt.query, "workspace")
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("ValidateWorkspaceExplainSQL() error = %v, want %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// 実行計画正規化
+func TestNormalizeExecutionPlan(t *testing.T) {
+	tests := []struct {
+		name       string
+		dbType     DBType
+		rawPlan    string
+		wantNode   string
+		wantTable  string
+		wantChild  string
+		wantActual bool
+		wantCost   bool
+		wantErr    bool
+	}{
+		{
+			name:       "PostgreSQL計画を正規化する",
+			dbType:     DBTypePostgres,
+			rawPlan:    `[{"Plan":{"Node Type":"Index Scan","Relation Name":"users","Index Name":"users_pkey","Plan Rows":10,"Total Cost":3.5,"Plans":[{"Node Type":"Seq Scan","Relation Name":"roles"}]}}]`,
+			wantNode:   "Index Scan",
+			wantTable:  "users",
+			wantChild:  "roles",
+			wantActual: false,
+			wantCost:   true,
+		},
+		{
+			name:      "MySQL計画を正規化する",
+			dbType:    DBTypeMySQL,
+			rawPlan:   `{"query_block":{"nested_loop":[{"table":{"table_name":"users","access_type":"ref","key":"users_email","rows_examined_per_scan":2,"cost_info":{"prefix_cost":"1.2"}}}]}}`,
+			wantNode:  "ref",
+			wantTable: "users",
+			wantCost:  true,
+		},
+		{
+			name:     "MySQLのテーブル非参照計画を正規化する",
+			dbType:   DBTypeMySQL,
+			rawPlan:  `{"query_block":{"message":"No tables used"}}`,
+			wantNode: "message",
+		},
+		{
+			name:    "不正な計画を拒否する",
+			dbType:  DBTypePostgres,
+			rawPlan: "invalid",
+			wantErr: true,
+		},
+		{
+			name:    "空の計画を拒否する",
+			dbType:  DBTypeMySQL,
+			wantErr: true,
+		},
+		{
+			name:    "PostgreSQLの複数ルートを拒否する",
+			dbType:  DBTypePostgres,
+			rawPlan: `[{},{}]`,
+			wantErr: true,
+		},
+		{
+			name:    "PostgreSQLのルート欠落を拒否する",
+			dbType:  DBTypePostgres,
+			rawPlan: `[{}]`,
+			wantErr: true,
+		},
+		{
+			name:    "MySQLの未知形式を拒否する",
+			dbType:  DBTypeMySQL,
+			rawPlan: `{"unexpected":true}`,
+			wantErr: true,
+		},
+		{
+			name:    "MySQLの配列形式を拒否する",
+			dbType:  DBTypeMySQL,
+			rawPlan: `[]`,
+			wantErr: true,
+		},
+		{
+			name:    "MySQLの空ノードを拒否する",
+			dbType:  DBTypeMySQL,
+			rawPlan: `{"query_block":{"select_id":1}}`,
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plan, err := NormalizeExecutionPlan(tt.dbType, tt.rawPlan)
+			if gotErr := err != nil; gotErr != tt.wantErr {
+				t.Fatalf("NormalizeExecutionPlan() error = %v, want error %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if got := plan.RawPlan; got != tt.rawPlan {
+				t.Errorf("RawPlan = %q, want %q", got, tt.rawPlan)
+			}
+			if len(plan.Nodes) != 1 {
+				t.Fatalf("Nodes length = %d, want 1", len(plan.Nodes))
+			}
+			node := plan.Nodes[0]
+			if got := node.NodeType; got != tt.wantNode {
+				t.Errorf("NodeType = %q, want %q", got, tt.wantNode)
+			}
+			if got := node.TableName; got != tt.wantTable {
+				t.Errorf("TableName = %q, want %q", got, tt.wantTable)
+			}
+			if got := node.ActualRows != nil; got != tt.wantActual {
+				t.Errorf("ActualRows found = %v, want %v", got, tt.wantActual)
+			}
+			if tt.wantCost && node.EstimatedCost == nil {
+				t.Error("EstimatedCost = nil, want value")
+			}
+			if tt.wantChild == "" {
+				return
+			}
+			if len(node.Children) != 1 {
+				t.Fatalf("Children length = %d, want 1", len(node.Children))
+			}
+			if got := node.Children[0].TableName; got != tt.wantChild {
+				t.Errorf("Children[0].TableName = %q, want %q", got, tt.wantChild)
+			}
+		})
+	}
+}
+
+// MySQL実行計画子ノード順序
+func TestNormalizeMySQLExecutionPlanNodeOrder(t *testing.T) {
+	plan, err := NormalizeExecutionPlan(DBTypeMySQL, `{"query_block":{"nested_loop":[{"table":{"table_name":"first","access_type":"ALL"}},{"table":{"table_name":"second","access_type":"ref"}}],"ordering_operation":{"table":{"table_name":"third"}}}}`)
+	if err != nil {
+		t.Fatalf("NormalizeExecutionPlan() error = %v, want nil", err)
+	}
+	if got := len(plan.Nodes); got != 3 {
+		t.Fatalf("Nodes length = %d, want 3", got)
+	}
+	for index, want := range []string{
+		"first",
+		"second",
+		"third",
+	} {
+		if got := plan.Nodes[index].TableName; got != want {
+			t.Errorf("Nodes[%d].TableName = %q, want %q", index, got, want)
+		}
+	}
+	if got := plan.Nodes[2].NodeType; got != "table" {
+		t.Errorf("Nodes[2].NodeType = %q, want %q", got, "table")
 	}
 }
 

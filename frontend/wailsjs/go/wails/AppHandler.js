@@ -50,6 +50,10 @@ export function ExitVerificationWorkspace() {
   return window['go']['wails']['AppHandler']['ExitVerificationWorkspace']();
 }
 
+export function ExplainWorkspaceSQL(arg1) {
+  return window['go']['wails']['AppHandler']['ExplainWorkspaceSQL'](arg1);
+}
+
 export function GetConfig() {
   return window['go']['wails']['AppHandler']['GetConfig']();
 }

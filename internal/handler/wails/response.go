@@ -57,6 +57,22 @@ type SQLExecutionResponse struct {
 	Truncated           bool     `json:"truncated"`
 }
 
+type ExecutionPlanResponse struct {
+	Nodes   []ExecutionPlanNodeResponse `json:"nodes"`
+	RawPlan string                      `json:"rawPlan"`
+}
+
+type ExecutionPlanNodeResponse struct {
+	NodeType      string                      `json:"nodeType"`
+	TableName     string                      `json:"tableName"`
+	IndexName     *string                     `json:"indexName"`
+	EstimatedRows *float64                    `json:"estimatedRows"`
+	ActualRows    *float64                    `json:"actualRows"`
+	EstimatedCost *float64                    `json:"estimatedCost"`
+	ActualTimeMS  *float64                    `json:"actualTimeMs"`
+	Children      []ExecutionPlanNodeResponse `json:"children"`
+}
+
 type VerificationRunSummaryResponse struct {
 	RunID string `json:"runId"`
 	State string `json:"state"`
