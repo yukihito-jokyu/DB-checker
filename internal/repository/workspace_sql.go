@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/yukihito-jokyu/DB-checker/internal/domain"
@@ -26,6 +27,41 @@ type workspaceSQLApplication interface {
 	GetCredential(string) (string, bool, error)
 	ExecuteWorkspaceSQL(context.Context, domain.Profile, string, string, string, domain.WorkspaceSQLKind) (domain.WorkspaceSQLResult, error)
 	ExplainWorkspaceSQL(context.Context, domain.Profile, string, string, string) (string, error)
+}
+
+// 検証実行リポジトリ
+type VerificationRunExecutionRepository struct{ application workspaceSQLApplication }
+
+// 検証実行リポジトリ生成
+func NewVerificationRunExecutionRepository(application workspaceSQLApplication) *VerificationRunExecutionRepository {
+	return &VerificationRunExecutionRepository{application: application}
+}
+
+// 資格情報取得
+func (r *VerificationRunExecutionRepository) GetCredential(profileID string) (string, bool, error) {
+	return r.application.GetCredential(profileID)
+}
+
+// スキーマ取得
+func (r *VerificationRunExecutionRepository) InspectSchema(ctx context.Context, profile domain.Profile, credential string) (domain.Schema, error) {
+	inspector, ok := r.application.(interface {
+		InspectSchema(context.Context, domain.Profile, string) (domain.Schema, error)
+	})
+	if !ok {
+		return domain.Schema{}, errors.New("schema inspection is unavailable")
+	}
+
+	return inspector.InspectSchema(ctx, profile, credential)
+}
+
+// 検証SQL実行
+func (r *VerificationRunExecutionRepository) ExecuteWorkspaceSQL(ctx context.Context, profile domain.Profile, credential, workspace, query string, kind domain.WorkspaceSQLKind) (domain.WorkspaceSQLResult, error) {
+	return r.application.ExecuteWorkspaceSQL(ctx, profile, credential, workspace, query, kind)
+}
+
+// 検証計画取得
+func (r *VerificationRunExecutionRepository) ExplainWorkspaceSQL(ctx context.Context, profile domain.Profile, credential, workspace, query string) (string, error) {
+	return r.application.ExplainWorkspaceSQL(ctx, profile, credential, workspace, query)
 }
 
 type workspaceSQLState interface {

@@ -28,6 +28,8 @@ type workspaceSQLApplicationStub struct {
 	executeQuery      string
 	executeKind       domain.WorkspaceSQLKind
 	explainPlan       string
+	schema            domain.Schema
+	inspectErr        error
 }
 
 // 接続プロファイル読込再現
@@ -67,12 +69,81 @@ func (s *workspaceSQLApplicationStub) ExplainWorkspaceSQL(ctx context.Context, p
 	return s.explainPlan, nil
 }
 
+// スキーマ取得再現
+func (s *workspaceSQLApplicationStub) InspectSchema(context.Context, domain.Profile, string) (domain.Schema, error) {
+	return s.schema, s.inspectErr
+}
+
 type workspaceSQLStateStub struct {
 	currentContext  context.Context
 	currentProfile  string
 	workspaceCtx    context.Context
 	workspaceUserID string
 	workspaceID     string
+}
+
+// 検証実行リポジトリ委譲
+func TestVerificationRunExecutionRepositoryDelegates(t *testing.T) {
+	profile := domain.Profile{
+		ID: "profile-1",
+	}
+	application := &workspaceSQLApplicationStub{
+		credential:      "secret",
+		credentialFound: true,
+		executeResult: domain.WorkspaceSQLResult{
+			AffectedRows: 2,
+		},
+		explainPlan: "plan",
+		schema: domain.Schema{
+			Tables: []domain.Table{},
+		},
+	}
+	repository := NewVerificationRunExecutionRepository(application)
+	ctx := context.Background()
+
+	credential, found, err := repository.GetCredential(profile.ID)
+	if err != nil {
+		t.Fatalf("GetCredential() error = %v, want nil", err)
+	}
+	if !found {
+		t.Fatal("GetCredential() found = false, want true")
+	}
+	if credential != "secret" {
+		t.Errorf("GetCredential() = %q, want %q", credential, "secret")
+	}
+
+	schema, err := repository.InspectSchema(ctx, profile, credential)
+	if err != nil {
+		t.Fatalf("InspectSchema() error = %v, want nil", err)
+	}
+	if !reflect.DeepEqual(schema, application.schema) {
+		t.Errorf("InspectSchema() = %#v, want %#v", schema, application.schema)
+	}
+
+	result, err := repository.ExecuteWorkspaceSQL(ctx, profile, credential, "workspace", "SELECT 1", domain.WorkspaceSQLSelect)
+	if err != nil {
+		t.Fatalf("ExecuteWorkspaceSQL() error = %v, want nil", err)
+	}
+	if !reflect.DeepEqual(result, application.executeResult) {
+		t.Errorf("ExecuteWorkspaceSQL() = %#v, want %#v", result, application.executeResult)
+	}
+
+	plan, err := repository.ExplainWorkspaceSQL(ctx, profile, credential, "workspace", "SELECT 1")
+	if err != nil {
+		t.Fatalf("ExplainWorkspaceSQL() error = %v, want nil", err)
+	}
+	if plan != "plan" {
+		t.Errorf("ExplainWorkspaceSQL() = %q, want %q", plan, "plan")
+	}
+}
+
+// 検証実行スキーマ取得未対応
+func TestVerificationRunExecutionRepositoryInspectSchemaUnavailable(t *testing.T) {
+	repository := NewVerificationRunExecutionRepository(nil)
+	_, err := repository.InspectSchema(context.Background(), domain.Profile{}, "secret")
+	if err == nil {
+		t.Fatal("InspectSchema() error = nil, want error")
+	}
 }
 
 // 現在ワークスペース取得再現
