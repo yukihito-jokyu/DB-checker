@@ -118,9 +118,19 @@ tasks:
       - task: test
 
   integration:up:
-    desc: 結合テスト用 DB を起動する
+    desc: 結合テスト用 DB を起動し、スキーマ閲覧用のデモデータを投入する
     cmds:
       - docker compose -f docker-compose.integration.yml up -d --wait
+      - task: integration:seed
+
+  integration:seed:
+    desc: 結合テスト用 DB にスキーマ閲覧用のデモデータを投入する
+    env:
+      DB_CHECKER_INTEGRATION_MYSQL_DSN: db_checker:db_checker@tcp(127.0.0.1:13306)/db_checker_integration?parseTime=true
+      DB_CHECKER_INTEGRATION_MYSQL_ADMIN_DSN: root:db_checker_root@tcp(127.0.0.1:13306)/?parseTime=true
+      DB_CHECKER_INTEGRATION_POSTGRES_DSN: postgres://db_checker:db_checker@127.0.0.1:15432/db_checker_integration?sslmode=disable
+    cmds:
+      - GOCACHE={{.TASKFILE_DIR}}/.cache/go-build go run ./test/integration/cmd/seed
 
   integration:test:
     desc: 実 DB を使う Go 結合テストを実行する
@@ -181,6 +191,12 @@ tasks:
   frontend:e2e:
     desc: Wails 経由のPlaywright E2Eテストを実行する
     dir: frontend
+    env:
+      DB_CHECKER_E2E_MYSQL_HOST: 127.0.0.1
+      DB_CHECKER_E2E_MYSQL_PORT: 13306
+      DB_CHECKER_E2E_MYSQL_DATABASE: db_checker_integration
+      DB_CHECKER_E2E_MYSQL_USER: db_checker
+      DB_CHECKER_E2E_MYSQL_PASSWORD: db_checker
     cmds:
       - npm run test:e2e
 
