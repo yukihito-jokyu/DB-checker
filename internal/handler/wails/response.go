@@ -29,11 +29,6 @@ type ProfileResponse struct {
 	User     string `json:"user"`
 }
 
-type ProfileCheckResponse struct {
-	Valid        bool `json:"valid"`
-	ProfileCount int  `json:"profileCount"`
-}
-
 type ConnectionProfilesResponse struct {
 	Profiles                  []ProfileResponse `json:"profiles"`
 	ActiveConnectionProfileID *string           `json:"activeConnectionProfileId"`
@@ -203,11 +198,6 @@ type VerificationWorkspaceResponse struct {
 	RunState      *string `json:"runState"`
 }
 
-type PrepareVerificationRunRequest struct {
-	ScenarioID string `json:"scenarioId"`
-	RunID      string `json:"runId"`
-}
-
 type StartVerificationRunResponse struct {
 	RunID string `json:"runId"`
 }
@@ -256,11 +246,6 @@ type VerificationRunTerminalEvent struct {
 }
 
 type CancelVerificationRunResponse struct {
-	RunID string `json:"runId"`
-	State string `json:"state"`
-}
-
-type UpdateVerificationRunStateRequest struct {
 	RunID string `json:"runId"`
 	State string `json:"state"`
 }

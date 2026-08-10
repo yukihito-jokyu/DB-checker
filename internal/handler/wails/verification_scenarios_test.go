@@ -2480,47 +2480,6 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 			},
 			wantCode: apperr.CodeScenarioBusy,
 		},
-		{
-			name:      "実行準備成功を返す",
-			operation: "prepare",
-			repository: verificationScenarioHandlerRepositoryStub{
-				found:          true,
-				workspaceFound: true,
-				workspaceState: "test",
-			},
-		},
-		{
-			name:       "実行準備の未注入を安全な失敗で返す",
-			operation:  "prepare",
-			useCaseNil: true,
-			wantCode:   apperr.CodeScenarioStoreFailed,
-		},
-		{
-			name:      "実行準備のユースケース失敗を安全に返す",
-			operation: "prepare",
-			wantCode:  apperr.CodeScenarioNotFound,
-		},
-		{
-			name:      "実行状態更新成功を返す",
-			operation: "update",
-			repository: verificationScenarioHandlerRepositoryStub{
-				runScenarioID:  "scenario-1",
-				runState:       "prepared",
-				runFound:       true,
-				updateRunFound: true,
-			},
-		},
-		{
-			name:       "実行状態更新の未注入を安全な失敗で返す",
-			operation:  "update",
-			useCaseNil: true,
-			wantCode:   apperr.CodeScenarioStoreFailed,
-		},
-		{
-			name:      "実行状態更新のユースケース失敗を安全に返す",
-			operation: "update",
-			wantCode:  apperr.CodeScenarioNotFound,
-		},
 	}
 
 	for _, tt := range tests {
@@ -2558,24 +2517,6 @@ func TestAppHandlerVerificationWorkspaceAndRunOperations(t *testing.T) {
 			case "exit":
 				got := handler.ExitVerificationWorkspace()
 				success = got.Data != nil && got.Error == nil && got.Data.Mode == "normal" && got.Data.ScenarioID == nil && got.Data.WorkspaceName == nil && got.Data.RunID == nil && got.Data.RunState == nil
-				if got.Error != nil {
-					errorCode = got.Error.Code
-				}
-			case "prepare":
-				got := handler.PrepareVerificationRun(PrepareVerificationRunRequest{
-					ScenarioID: "scenario-1",
-					RunID:      "run-1",
-				})
-				success = got.Data != nil && got.Error == nil
-				if got.Error != nil {
-					errorCode = got.Error.Code
-				}
-			case "update":
-				got := handler.UpdateVerificationRunState(UpdateVerificationRunStateRequest{
-					RunID: "run-1",
-					State: "running",
-				})
-				success = got.Data != nil && got.Error == nil
 				if got.Error != nil {
 					errorCode = got.Error.Code
 				}

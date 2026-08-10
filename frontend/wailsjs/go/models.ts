@@ -1,16 +1,16 @@
 export namespace wails {
-
+	
 	export class ActiveProfileResponse {
 	    id: string;
 	    name: string;
 	    dbType: string;
 	    database: string;
 	    schema: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ActiveProfileResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -22,11 +22,11 @@ export namespace wails {
 	}
 	export class AffectedRowsResponse {
 	    affectedRows: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new AffectedRowsResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.affectedRows = source["affectedRows"];
@@ -35,11 +35,11 @@ export namespace wails {
 	export class CancelVerificationRunResponse {
 	    runId: string;
 	    state: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new CancelVerificationRunResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.runId = source["runId"];
@@ -50,11 +50,11 @@ export namespace wails {
 	    value?: string;
 	    status: string;
 	    reason?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new StatisticValueResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.value = source["value"];
@@ -66,11 +66,11 @@ export namespace wails {
 	    value?: number;
 	    status: string;
 	    reason?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new StatisticCountResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.value = source["value"];
@@ -85,11 +85,11 @@ export namespace wails {
 	    duplicateCount: StatisticCountResponse;
 	    min: StatisticValueResponse;
 	    max: StatisticValueResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ColumnStatisticsResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -99,7 +99,7 @@ export namespace wails {
 	        this.min = this.convertValues(source["min"], StatisticValueResponse);
 	        this.max = this.convertValues(source["max"], StatisticValueResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -122,11 +122,11 @@ export namespace wails {
 	    column: string;
 	    kind: string;
 	    value?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ColumnValueInputRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.column = source["column"];
@@ -137,11 +137,11 @@ export namespace wails {
 	export class CompareVerificationRunsRequest {
 	    baseRunId: string;
 	    comparisonRunId: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new CompareVerificationRunsRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.baseRunId = source["baseRunId"];
@@ -157,11 +157,11 @@ export namespace wails {
 	    database: string;
 	    schema: string;
 	    user: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ProfileResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -179,11 +179,11 @@ export namespace wails {
 	    connectionProfiles: ProfileResponse[];
 	    activeConnectionProfileId?: string;
 	    flowStates: Record<string, any>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ConfigResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.version = source["version"];
@@ -191,7 +191,7 @@ export namespace wails {
 	        this.activeConnectionProfileId = source["activeConnectionProfileId"];
 	        this.flowStates = source["flowStates"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -213,17 +213,17 @@ export namespace wails {
 	export class ConnectionProfilesResponse {
 	    profiles: ProfileResponse[];
 	    activeConnectionProfileId?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ConnectionProfilesResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.profiles = this.convertValues(source["profiles"], ProfileResponse);
 	        this.activeConnectionProfileId = source["activeConnectionProfileId"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -246,11 +246,11 @@ export namespace wails {
 	    name: string;
 	    primaryTable: string;
 	    definition: Record<string, any>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new CreateVerificationScenarioRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -265,11 +265,11 @@ export namespace wails {
 	    isPrimaryKey: boolean;
 	    isForeignKey: boolean;
 	    isUnique: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DatabaseColumnResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -286,11 +286,11 @@ export namespace wails {
 	    fromColumns: string[];
 	    toTable: string;
 	    toColumns: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DatabaseForeignKeyResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -304,18 +304,18 @@ export namespace wails {
 	    namespace: string;
 	    name: string;
 	    columns: DatabaseColumnResponse[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DatabaseTableResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.namespace = source["namespace"];
 	        this.name = source["name"];
 	        this.columns = this.convertValues(source["columns"], DatabaseColumnResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -338,18 +338,18 @@ export namespace wails {
 	    activeProfile: ActiveProfileResponse;
 	    tables: DatabaseTableResponse[];
 	    foreignKeys: DatabaseForeignKeyResponse[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DatabaseSchemaResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.activeProfile = this.convertValues(source["activeProfile"], ActiveProfileResponse);
 	        this.tables = this.convertValues(source["tables"], DatabaseTableResponse);
 	        this.foreignKeys = this.convertValues(source["foreignKeys"], DatabaseForeignKeyResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -368,15 +368,15 @@ export namespace wails {
 		    return a;
 		}
 	}
-
+	
 	export class DeleteScenarioResponse {
 	    scenarioId: string;
 	    workspaceRemoved: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DeleteScenarioResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.scenarioId = source["scenarioId"];
@@ -386,17 +386,17 @@ export namespace wails {
 	export class DeleteTableRowRequest {
 	    table: string;
 	    locator: ColumnValueInputRequest[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DeleteTableRowRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.table = source["table"];
 	        this.locator = this.convertValues(source["locator"], ColumnValueInputRequest);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -418,11 +418,11 @@ export namespace wails {
 	export class DeleteVerificationScenarioRequest {
 	    scenarioId: string;
 	    removeWorkspace: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new DeleteVerificationScenarioRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.scenarioId = source["scenarioId"];
@@ -432,11 +432,11 @@ export namespace wails {
 	export class ErrorResponse {
 	    code: string;
 	    message: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ErrorResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.code = source["code"];
@@ -445,11 +445,11 @@ export namespace wails {
 	}
 	export class ExecuteWorkspaceSQLRequest {
 	    sql: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ExecuteWorkspaceSQLRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.sql = source["sql"];
@@ -464,11 +464,11 @@ export namespace wails {
 	    estimatedCost?: number;
 	    actualTimeMs?: number;
 	    children: ExecutionPlanNodeResponse[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ExecutionPlanNodeResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.nodeType = source["nodeType"];
@@ -480,7 +480,7 @@ export namespace wails {
 	        this.actualTimeMs = source["actualTimeMs"];
 	        this.children = this.convertValues(source["children"], ExecutionPlanNodeResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -502,17 +502,17 @@ export namespace wails {
 	export class ExecutionPlanResponse {
 	    nodes: ExecutionPlanNodeResponse[];
 	    rawPlan: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ExecutionPlanResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.nodes = this.convertValues(source["nodes"], ExecutionPlanNodeResponse);
 	        this.rawPlan = source["rawPlan"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -535,11 +535,11 @@ export namespace wails {
 	    column: string;
 	    operator: string;
 	    values: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableFilterRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.column = source["column"];
@@ -551,18 +551,18 @@ export namespace wails {
 	    operator: string;
 	    filters: TableFilterRequest[];
 	    groups: FilterGroupRequest[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new FilterGroupRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.operator = source["operator"];
 	        this.filters = this.convertValues(source["filters"], TableFilterRequest);
 	        this.groups = this.convertValues(source["groups"], FilterGroupRequest);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -585,11 +585,11 @@ export namespace wails {
 	    x: number;
 	    y: number;
 	    expanded: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableFlowStateResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.x = source["x"];
@@ -600,17 +600,17 @@ export namespace wails {
 	export class FlowStateResponse {
 	    version: number;
 	    tableStates: Record<string, TableFlowStateResponse>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new FlowStateResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.version = source["version"];
 	        this.tableStates = this.convertValues(source["tableStates"], TableFlowStateResponse, true);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -638,11 +638,11 @@ export namespace wails {
 	    nullCount: StatisticCountResponse;
 	    referencedRowCount: StatisticCountResponse;
 	    missingReferenceCount: StatisticCountResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ForeignKeyStatisticsResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -654,7 +654,7 @@ export namespace wails {
 	        this.referencedRowCount = this.convertValues(source["referencedRowCount"], StatisticCountResponse);
 	        this.missingReferenceCount = this.convertValues(source["missingReferenceCount"], StatisticCountResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -676,17 +676,17 @@ export namespace wails {
 	export class InsertTableRowRequest {
 	    table: string;
 	    values: ColumnValueInputRequest[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new InsertTableRowRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.table = source["table"];
 	        this.values = this.convertValues(source["values"], ColumnValueInputRequest);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -708,11 +708,11 @@ export namespace wails {
 	export class TableSortRequest {
 	    column: string;
 	    direction: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableSortRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.column = source["column"];
@@ -724,11 +724,11 @@ export namespace wails {
 	    page: number;
 	    sort?: TableSortRequest;
 	    filter?: FilterGroupRequest;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new ListTableRowsRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.table = source["table"];
@@ -736,7 +736,7 @@ export namespace wails {
 	        this.sort = this.convertValues(source["sort"], TableSortRequest);
 	        this.filter = this.convertValues(source["filter"], FilterGroupRequest);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -755,29 +755,15 @@ export namespace wails {
 		    return a;
 		}
 	}
-	export class PrepareVerificationRunRequest {
-	    scenarioId: string;
-	    runId: string;
-
-	    static createFrom(source: any = {}) {
-	        return new PrepareVerificationRunRequest(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.scenarioId = source["scenarioId"];
-	        this.runId = source["runId"];
-	    }
-	}
 	export class VerificationScenarioDraftRequest {
 	    name: string;
 	    primaryTable: string;
 	    definition: Record<string, any>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationScenarioDraftRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -788,17 +774,17 @@ export namespace wails {
 	export class PreviewVerificationRunRequest {
 	    scenarioId: string;
 	    draft?: VerificationScenarioDraftRequest;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new PreviewVerificationRunRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.scenarioId = source["scenarioId"];
 	        this.draft = this.convertValues(source["draft"], VerificationScenarioDraftRequest);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -817,29 +803,15 @@ export namespace wails {
 		    return a;
 		}
 	}
-	export class ProfileCheckResponse {
-	    valid: boolean;
-	    profileCount: number;
-
-	    static createFrom(source: any = {}) {
-	        return new ProfileCheckResponse(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.valid = source["valid"];
-	        this.profileCount = source["profileCount"];
-	    }
-	}
-
+	
 	export class VerificationRunSummaryResponse {
 	    runId: string;
 	    state: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunSummaryResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.runId = source["runId"];
@@ -849,17 +821,17 @@ export namespace wails {
 	export class Response___github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunSummaryResponse_ {
 	    data?: VerificationRunSummaryResponse[];
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response___github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunSummaryResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], VerificationRunSummaryResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -883,11 +855,11 @@ export namespace wails {
 	    name: string;
 	    primaryTable: string;
 	    updatedAt: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationScenarioSummaryResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -899,17 +871,17 @@ export namespace wails {
 	export class Response___github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationScenarioSummaryResponse_ {
 	    data?: VerificationScenarioSummaryResponse[];
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response___github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationScenarioSummaryResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], VerificationScenarioSummaryResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -931,17 +903,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_AffectedRowsResponse_ {
 	    data?: AffectedRowsResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_AffectedRowsResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], AffectedRowsResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -963,17 +935,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_CancelVerificationRunResponse_ {
 	    data?: CancelVerificationRunResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_CancelVerificationRunResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], CancelVerificationRunResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -995,17 +967,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ConfigResponse_ {
 	    data?: ConfigResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ConfigResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], ConfigResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1027,17 +999,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ConnectionProfilesResponse_ {
 	    data?: ConnectionProfilesResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ConnectionProfilesResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], ConnectionProfilesResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1059,17 +1031,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_DatabaseSchemaResponse_ {
 	    data?: DatabaseSchemaResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_DatabaseSchemaResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], DatabaseSchemaResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1091,17 +1063,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_DeleteScenarioResponse_ {
 	    data?: DeleteScenarioResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_DeleteScenarioResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], DeleteScenarioResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1123,17 +1095,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ExecutionPlanResponse_ {
 	    data?: ExecutionPlanResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ExecutionPlanResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], ExecutionPlanResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1155,49 +1127,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_FlowStateResponse_ {
 	    data?: FlowStateResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_FlowStateResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], FlowStateResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ProfileCheckResponse_ {
-	    data?: ProfileCheckResponse;
-	    error?: ErrorResponse;
-
-	    static createFrom(source: any = {}) {
-	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_ProfileCheckResponse_(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.data = this.convertValues(source["data"], ProfileCheckResponse);
-	        this.error = this.convertValues(source["error"], ErrorResponse);
-	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1222,11 +1162,11 @@ export namespace wails {
 	    affectedRows: number;
 	    elapsedMilliseconds: number;
 	    truncated: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SQLExecutionResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.columns = source["columns"];
@@ -1239,17 +1179,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_SQLExecutionResponse_ {
 	    data?: SQLExecutionResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_SQLExecutionResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], SQLExecutionResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1270,11 +1210,11 @@ export namespace wails {
 	}
 	export class StartVerificationRunResponse {
 	    runId: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new StartVerificationRunResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.runId = source["runId"];
@@ -1283,17 +1223,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_StartVerificationRunResponse_ {
 	    data?: StartVerificationRunResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_StartVerificationRunResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], StartVerificationRunResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1316,11 +1256,11 @@ export namespace wails {
 	    name: string;
 	    ready: boolean;
 	    version: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new StatusResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -1331,17 +1271,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_StatusResponse_ {
 	    data?: StatusResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_StatusResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], StatusResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1363,11 +1303,11 @@ export namespace wails {
 	export class TableCellResponse {
 	    kind: string;
 	    value?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableCellResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.kind = source["kind"];
@@ -1376,16 +1316,16 @@ export namespace wails {
 	}
 	export class TableRowResponse {
 	    cells: TableCellResponse[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableRowResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.cells = this.convertValues(source["cells"], TableCellResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1411,11 +1351,11 @@ export namespace wails {
 	    pageSize: number;
 	    sort?: TableSortRequest;
 	    filter?: FilterGroupRequest;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableRowsResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.rows = this.convertValues(source["rows"], TableRowResponse);
@@ -1425,7 +1365,7 @@ export namespace wails {
 	        this.sort = this.convertValues(source["sort"], TableSortRequest);
 	        this.filter = this.convertValues(source["filter"], FilterGroupRequest);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1447,17 +1387,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_TableRowsResponse_ {
 	    data?: TableRowsResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_TableRowsResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], TableRowsResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1484,11 +1424,11 @@ export namespace wails {
 	    status: string;
 	    columns: ColumnStatisticsResponse[];
 	    foreignKeys: ForeignKeyStatisticsResponse[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableStatisticsResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.table = source["table"];
@@ -1499,7 +1439,7 @@ export namespace wails {
 	        this.columns = this.convertValues(source["columns"], ColumnStatisticsResponse);
 	        this.foreignKeys = this.convertValues(source["foreignKeys"], ForeignKeyStatisticsResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1521,17 +1461,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_TableStatisticsResponse_ {
 	    data?: TableStatisticsResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_TableStatisticsResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], TableStatisticsResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1555,11 +1495,11 @@ export namespace wails {
 	    columns: string[];
 	    unique: boolean;
 	    kind: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableStructureIndexResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -1577,11 +1517,11 @@ export namespace wails {
 	    isForeignKey: boolean;
 	    isUnique: boolean;
 	    isGenerated: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableStructureColumnResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -1598,18 +1538,18 @@ export namespace wails {
 	    namespace: string;
 	    name: string;
 	    columns: TableStructureColumnResponse[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableStructureTableResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.namespace = source["namespace"];
 	        this.name = source["name"];
 	        this.columns = this.convertValues(source["columns"], TableStructureColumnResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1632,18 +1572,18 @@ export namespace wails {
 	    table: TableStructureTableResponse;
 	    foreignKeys: DatabaseForeignKeyResponse[];
 	    indexes: TableStructureIndexResponse[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableStructureResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.table = this.convertValues(source["table"], TableStructureTableResponse);
 	        this.foreignKeys = this.convertValues(source["foreignKeys"], DatabaseForeignKeyResponse);
 	        this.indexes = this.convertValues(source["indexes"], TableStructureIndexResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1665,17 +1605,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_TableStructureResponse_ {
 	    data?: TableStructureResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_TableStructureResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], TableStructureResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1698,11 +1638,11 @@ export namespace wails {
 	    insertedRows: number;
 	    elapsedMilliseconds: number;
 	    throughput?: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunComparisonDifferenceResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.insertedRows = source["insertedRows"];
@@ -1713,11 +1653,11 @@ export namespace wails {
 	export class VerificationRunObservationResponse {
 	    kind: string;
 	    message: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunObservationResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.kind = source["kind"];
@@ -1730,11 +1670,11 @@ export namespace wails {
 	    elapsedMilliseconds: number;
 	    throughput?: number;
 	    observations: VerificationRunObservationResponse[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunComparisonValueResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.runId = source["runId"];
@@ -1743,7 +1683,7 @@ export namespace wails {
 	        this.throughput = source["throughput"];
 	        this.observations = this.convertValues(source["observations"], VerificationRunObservationResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1766,18 +1706,18 @@ export namespace wails {
 	    base: VerificationRunComparisonValueResponse;
 	    comparison: VerificationRunComparisonValueResponse;
 	    difference: VerificationRunComparisonDifferenceResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunComparisonResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.base = this.convertValues(source["base"], VerificationRunComparisonValueResponse);
 	        this.comparison = this.convertValues(source["comparison"], VerificationRunComparisonValueResponse);
 	        this.difference = this.convertValues(source["difference"], VerificationRunComparisonDifferenceResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1799,17 +1739,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunComparisonResponse_ {
 	    data?: VerificationRunComparisonResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunComparisonResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], VerificationRunComparisonResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1833,11 +1773,11 @@ export namespace wails {
 	    rowCount: number;
 	    automaticallyAdded: boolean;
 	    generatedColumns: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunPreviewTableResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -1851,11 +1791,11 @@ export namespace wails {
 	    insertOrder: VerificationRunPreviewTableResponse[];
 	    deleteOrder: VerificationRunPreviewTableResponse[];
 	    warnings: string[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunPreviewResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.ready = source["ready"];
@@ -1863,7 +1803,7 @@ export namespace wails {
 	        this.deleteOrder = this.convertValues(source["deleteOrder"], VerificationRunPreviewTableResponse);
 	        this.warnings = source["warnings"];
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1885,17 +1825,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunPreviewResponse_ {
 	    data?: VerificationRunPreviewResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunPreviewResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], VerificationRunPreviewResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -1920,11 +1860,11 @@ export namespace wails {
 	    estimatedRows?: number;
 	    actualRows?: number;
 	    usesIndex: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunPlanSummaryResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.operation = source["operation"];
@@ -1939,11 +1879,11 @@ export namespace wails {
 	    elapsedMilliseconds: number;
 	    rowCount: number;
 	    failed: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunMeasurementResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
@@ -1958,11 +1898,11 @@ export namespace wails {
 	    total: number;
 	    succeeded: number;
 	    failed: number;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunPhaseCountResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.phase = source["phase"];
@@ -1980,11 +1920,11 @@ export namespace wails {
 	    measurements: VerificationRunMeasurementResponse[];
 	    observations: VerificationRunObservationResponse[];
 	    planSummaries: VerificationRunPlanSummaryResponse[];
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationRunResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.runId = source["runId"];
@@ -1995,7 +1935,7 @@ export namespace wails {
 	        this.observations = this.convertValues(source["observations"], VerificationRunObservationResponse);
 	        this.planSummaries = this.convertValues(source["planSummaries"], VerificationRunPlanSummaryResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -2017,17 +1957,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunResponse_ {
 	    data?: VerificationRunResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationRunResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], VerificationRunResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -2055,11 +1995,11 @@ export namespace wails {
 	    createdAt: string;
 	    updatedAt: string;
 	    latestRun: any;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationScenarioResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -2075,17 +2015,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationScenarioResponse_ {
 	    data?: VerificationScenarioResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationScenarioResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], VerificationScenarioResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -2110,11 +2050,11 @@ export namespace wails {
 	    mode: string;
 	    runId?: string;
 	    runState?: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new VerificationWorkspaceResponse(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.scenarioId = source["scenarioId"];
@@ -2127,17 +2067,17 @@ export namespace wails {
 	export class Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationWorkspaceResponse_ {
 	    data?: VerificationWorkspaceResponse;
 	    error?: ErrorResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new Response_github_com_yukihito_jokyu_DB_checker_internal_handler_wails_VerificationWorkspaceResponse_(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.data = this.convertValues(source["data"], VerificationWorkspaceResponse);
 	        this.error = this.convertValues(source["error"], ErrorResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -2156,40 +2096,7 @@ export namespace wails {
 		    return a;
 		}
 	}
-	export class Response_struct____ {
-	    // Go type: struct {}
-	    data?: any;
-	    error?: ErrorResponse;
-
-	    static createFrom(source: any = {}) {
-	        return new Response_struct____(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.data = this.convertValues(source["data"], Object);
-	        this.error = this.convertValues(source["error"], ErrorResponse);
-	    }
-
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-
+	
 	export class SaveConnectionProfileRequest {
 	    id: string;
 	    name: string;
@@ -2200,11 +2107,11 @@ export namespace wails {
 	    schema?: string;
 	    user: string;
 	    password: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SaveConnectionProfileRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
@@ -2222,11 +2129,11 @@ export namespace wails {
 	    x: number;
 	    y: number;
 	    expanded: boolean;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new TableFlowStateRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.x = source["x"];
@@ -2237,17 +2144,17 @@ export namespace wails {
 	export class SaveFlowStateRequest {
 	    version: number;
 	    tableStates: Record<string, TableFlowStateRequest>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new SaveFlowStateRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.version = source["version"];
 	        this.tableStates = this.convertValues(source["tableStates"], TableFlowStateRequest, true);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -2266,32 +2173,32 @@ export namespace wails {
 		    return a;
 		}
 	}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
 	export class UpdateTableCellRequest {
 	    table: string;
 	    locator: ColumnValueInputRequest[];
 	    column: string;
 	    value: TableCellResponse;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new UpdateTableCellRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.table = source["table"];
@@ -2299,7 +2206,7 @@ export namespace wails {
 	        this.column = source["column"];
 	        this.value = this.convertValues(source["value"], TableCellResponse);
 	    }
-
+	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
 		    if (!a) {
 		        return a;
@@ -2318,30 +2225,16 @@ export namespace wails {
 		    return a;
 		}
 	}
-	export class UpdateVerificationRunStateRequest {
-	    runId: string;
-	    state: string;
-
-	    static createFrom(source: any = {}) {
-	        return new UpdateVerificationRunStateRequest(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.runId = source["runId"];
-	        this.state = source["state"];
-	    }
-	}
 	export class UpdateVerificationScenarioRequest {
 	    scenarioId: string;
 	    name: string;
 	    primaryTable: string;
 	    definition: Record<string, any>;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new UpdateVerificationScenarioRequest(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.scenarioId = source["scenarioId"];
@@ -2350,20 +2243,20 @@ export namespace wails {
 	        this.definition = source["definition"];
 	    }
 	}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
+	
 
 }
 

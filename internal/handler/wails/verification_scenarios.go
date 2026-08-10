@@ -196,24 +196,6 @@ func (h *AppHandler) ExitVerificationWorkspace() Response[VerificationWorkspaceR
 	return OK(VerificationWorkspaceResponse{Mode: workspace.Mode, ScenarioID: workspace.ScenarioID, WorkspaceName: workspace.WorkspaceName, RunID: workspace.RunID, RunState: workspace.RunState})
 }
 
-// 検証実行状態作成
-func (h *AppHandler) PrepareVerificationRun(request PrepareVerificationRunRequest) Response[struct{}] {
-	h.logger.Info(context.Background(), "verification run prepare requested", slog.String("operation", "verification_run_prepare"))
-	if h.verificationScenarios == nil {
-		err := apperr.New(apperr.CodeScenarioStoreFailed)
-		h.logFailureWithCode("verification run prepare failed", "verification_run_prepare", err)
-
-		return Fail[struct{}](err)
-	}
-	if err := h.verificationScenarios.PrepareVerificationRun(context.Background(), request.ScenarioID, request.RunID); err != nil {
-		h.logFailureWithCode("verification run prepare failed", "verification_run_prepare", err)
-
-		return Fail[struct{}](err)
-	}
-
-	return OK(struct{}{})
-}
-
 // 検証実行開始受付
 func (h *AppHandler) StartVerificationRun(scenarioID string) Response[StartVerificationRunResponse] {
 	h.logger.Info(context.Background(), "verification run start requested", slog.String("operation", "verification_run_start"))
@@ -323,24 +305,6 @@ func (h *AppHandler) CancelVerificationRun(runID string) Response[CancelVerifica
 	h.verificationRunMu.Unlock()
 
 	return OK(CancelVerificationRunResponse{RunID: runID, State: "canceling"})
-}
-
-// 検証実行状態更新
-func (h *AppHandler) UpdateVerificationRunState(request UpdateVerificationRunStateRequest) Response[struct{}] {
-	h.logger.Info(context.Background(), "verification run state update requested", slog.String("operation", "verification_run_state_update"))
-	if h.verificationScenarios == nil {
-		err := apperr.New(apperr.CodeScenarioStoreFailed)
-		h.logFailureWithCode("verification run state update failed", "verification_run_state_update", err)
-
-		return Fail[struct{}](err)
-	}
-	if err := h.verificationScenarios.UpdateVerificationRunState(context.Background(), request.RunID, request.State); err != nil {
-		h.logFailureWithCode("verification run state update failed", "verification_run_state_update", err)
-
-		return Fail[struct{}](err)
-	}
-
-	return OK(struct{}{})
 }
 
 // 検証シナリオ一覧取得

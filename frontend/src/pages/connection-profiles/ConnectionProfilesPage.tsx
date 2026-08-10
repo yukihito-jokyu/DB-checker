@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -100,6 +101,11 @@ export function ConnectionProfilesPage() {
           >
             接続プロファイルを追加
           </Button>
+          {activeProfile ? (
+            <Button asChild variant="outline">
+              <Link to="/schema">スキーマを閲覧</Link>
+            </Button>
+          ) : null}
         </div>
 
         {loadState === "loading" ? (

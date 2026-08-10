@@ -15,7 +15,8 @@
 | `task format:check` | Go ファイルが `gofmt` 済みか確認し、未整形ファイルがあれば失敗する。 |
 | `task lint` | `golangci-lint` で Go コードの lint を実行する。 |
 | `task backend:check` | `format:check`、`lint`、`test` をまとめて実行する。 |
-| `task integration:up` | 結合テスト用の MySQL / PostgreSQL を Docker Compose で起動する。 |
+| `task integration:up` | 結合テスト用の MySQL / PostgreSQL を Docker Compose で起動し、スキーマ閲覧用のデモテーブル・データを投入する。 |
+| `task integration:seed` | 起動済みの結合テスト用DBへデモテーブル・データを再投入する。 |
 | `task integration:test` | 実 DB を使う Go 結合テストを `go test -tags=integration ./...` で実行する。 |
 | `task integration:down` | 結合テスト用 DB を停止する。 |
 | `task frontend:build` | `frontend` 配下で production build を実行する。 |
@@ -38,5 +39,7 @@ task integration:up
 task integration:test
 task integration:down
 ```
+
+`integration:up` は MySQL（`127.0.0.1:13306`）と PostgreSQL（`127.0.0.1:15432`）の両方へ、顧客・商品・注文・注文明細のデモテーブルと外部キー・サンプル行を投入する。再実行すると、これらの `demo_` テーブルは初期状態へ戻る。
 
 通常の `task test` には実 DB を使う結合テストを含めない。
