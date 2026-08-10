@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"time"
@@ -24,6 +25,7 @@ type workspaceSQLApplication interface {
 	LoadProfiles() ([]domain.Profile, *string, error)
 	GetCredential(string) (string, bool, error)
 	ExecuteWorkspaceSQL(context.Context, domain.Profile, string, string, string, domain.WorkspaceSQLKind) (domain.WorkspaceSQLResult, error)
+	ExplainWorkspaceSQL(context.Context, domain.Profile, string, string, string) (string, error)
 }
 
 type workspaceSQLState interface {
@@ -66,6 +68,11 @@ func (r *WorkspaceSQLRepository) GetVerificationWorkspace(ctx context.Context, p
 // ワークスペースSQL実行委譲
 func (r *WorkspaceSQLRepository) ExecuteWorkspaceSQL(ctx context.Context, profile domain.Profile, credential, workspaceName, query string, kind domain.WorkspaceSQLKind) (domain.WorkspaceSQLResult, error) {
 	return r.application.ExecuteWorkspaceSQL(ctx, profile, credential, workspaceName, query, kind)
+}
+
+// ワークスペース実行計画取得委譲
+func (r *WorkspaceSQLRepository) ExplainWorkspaceSQL(ctx context.Context, profile domain.Profile, credential, workspaceName, query string) (string, error) {
+	return r.application.ExplainWorkspaceSQL(ctx, profile, credential, workspaceName, query)
 }
 
 // ワークスペースSQL実行
@@ -126,6 +133,51 @@ func (r *AppRepository) ExecuteWorkspaceSQL(ctx context.Context, profile domain.
 	result.ElapsedMS = time.Since(started).Milliseconds()
 
 	return result, nil
+}
+
+// ワークスペース実行計画取得
+func (r *AppRepository) ExplainWorkspaceSQL(ctx context.Context, profile domain.Profile, credential, workspaceName, query string) (string, error) {
+	if !domain.IsLocalDatabaseHost(profile.Host) {
+		return "", domain.ErrLocalDatabaseRequired
+	}
+	target := profile
+	if workspaceName != "" && profile.DBType == domain.DBTypeMySQL {
+		target.Database = workspaceName
+	}
+	driver, dsn := connectionDSN(target, credential)
+	database, err := openDatabase(driver, dsn)
+	if err != nil {
+		return "", err
+	}
+	defer database.Close()
+	connection, err := database.Conn(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer connection.Close()
+	if profile.DBType == domain.DBTypePostgres {
+		schema := profile.Schema
+		if workspaceName != "" {
+			schema = workspaceName
+		}
+		if _, err := connection.ExecContext(ctx, "SET search_path TO "+quoteVerificationIdentifier(profile.DBType, schema)); err != nil {
+			return "", err
+		}
+
+		return loadWorkspaceExecutionPlan(ctx, connection, "EXPLAIN (FORMAT JSON) "+query)
+	}
+
+	return loadWorkspaceExecutionPlan(ctx, connection, "EXPLAIN FORMAT=JSON "+query)
+}
+
+// 実行計画本文取得
+func loadWorkspaceExecutionPlan(ctx context.Context, connection *sql.Conn, query string) (string, error) {
+	var rawPlan string
+	if err := connection.QueryRowContext(ctx, query).Scan(&rawPlan); err != nil {
+		return "", err
+	}
+
+	return rawPlan, nil
 }
 
 // ワークスペースSQL行収集
