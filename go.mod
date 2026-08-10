@@ -6,8 +6,11 @@ require (
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.7.6
+	github.com/pganalyze/pg_query_go/v6 v6.2.2
 	github.com/wailsapp/wails/v2 v2.12.0
+	github.com/xwb1989/sqlparser v0.0.0-20180606152119-120387863bf2
 	github.com/zalando/go-keyring v0.2.7
+	google.golang.org/protobuf v1.31.0
 	modernc.org/sqlite v1.40.1
 )
 
