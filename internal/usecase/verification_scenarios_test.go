@@ -25,6 +25,973 @@ type verificationScenarioProfilesStub struct {
 	schemaErr       error
 }
 
+// 検証投入SQL生成確認
+func TestVerificationRunInsertStatement(t *testing.T) {
+	tests := []struct {
+		name        string
+		dbType      domain.DBType
+		table       domain.VerificationRunPlanTable
+		row         int
+		tables      []domain.VerificationRunPlanTable
+		foreignKeys []domain.ForeignKey
+		want        string
+		wantErr     bool
+	}{
+		{
+			name:   "既定値と生成列をDBへ委譲する",
+			dbType: domain.DBTypePostgres,
+			table: domain.VerificationRunPlanTable{
+				Name:     "children",
+				RowCount: 3,
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "integer",
+						IsPrimaryKey: true,
+					},
+					{
+						Name:         "parent_id",
+						DataType:     "integer",
+						IsForeignKey: true,
+					},
+					{
+						Name:     "label",
+						DataType: "text",
+					},
+					{
+						Name:         "created_at",
+						DataType:     "timestamp",
+						DefaultValue: stringPointer("now()"),
+					},
+					{
+						Name:        "computed",
+						DataType:    "integer",
+						IsGenerated: true,
+					},
+				},
+			},
+			row: 4,
+			tables: []domain.VerificationRunPlanTable{
+				{
+					Name:     "parents",
+					RowCount: 2,
+					Columns: []domain.Column{
+						{
+							Name:         "id",
+							DataType:     "integer",
+							IsPrimaryKey: true,
+						},
+					},
+				},
+				{
+					Name:     "children",
+					RowCount: 3,
+				},
+			},
+			foreignKeys: []domain.ForeignKey{{
+				FromTable:   "children",
+				FromColumns: []string{"parent_id"},
+				ToTable:     "parents",
+				ToColumns:   []string{"id"},
+			}},
+			want: "INSERT INTO \"children\" (\"id\", \"parent_id\", \"label\") VALUES (4, 2, 'v4')",
+		},
+		{
+			name:   "対象列がないとき既定値だけで投入する",
+			dbType: domain.DBTypeMySQL,
+			table: domain.VerificationRunPlanTable{
+				Name: "logs",
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "bigint",
+						DefaultValue: stringPointer("auto"),
+					},
+				},
+			},
+			row:  1,
+			want: "INSERT INTO `logs` () VALUES ()",
+		},
+		{
+			name:   "PostgreSQLで対象列がないとき既定値だけで投入する",
+			dbType: domain.DBTypePostgres,
+			table: domain.VerificationRunPlanTable{
+				Name: "logs",
+				Columns: []domain.Column{{
+					Name:         "id",
+					DataType:     "bigint",
+					DefaultValue: stringPointer("generated"),
+				}},
+			},
+			row:  1,
+			want: "INSERT INTO \"logs\" DEFAULT VALUES",
+		},
+		{
+			name:   "存在しない親行は拒否する",
+			dbType: domain.DBTypeMySQL,
+			table: domain.VerificationRunPlanTable{
+				Name: "children",
+				Columns: []domain.Column{
+					{
+						Name:     "parent_id",
+						DataType: "integer",
+					},
+				},
+			},
+			row: 1,
+			tables: []domain.VerificationRunPlanTable{
+				{
+					Name:     "children",
+					RowCount: 1,
+				},
+			},
+			foreignKeys: []domain.ForeignKey{{
+				FromTable:   "children",
+				FromColumns: []string{"parent_id"},
+				ToTable:     "parents",
+				ToColumns:   []string{"id"},
+			}},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := verificationRunInsertStatement(tt.dbType, tt.table, tt.row, tt.tables, tt.foreignKeys)
+			if gotErr := err != nil; gotErr != tt.wantErr {
+				t.Fatalf("verificationRunInsertStatement() error = %v, want error %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if got != tt.want {
+				t.Errorf("verificationRunInsertStatement() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// 検証実行計画要約変換確認
+func TestVerificationRunPlanSummaries(t *testing.T) {
+	estimatedRows := 12.8
+	actualRows := 4.2
+	indexName := "orders_pkey"
+	wantEstimatedRows := 12
+	wantActualRows := 4
+	tests := []struct {
+		name  string
+		nodes []domain.ExecutionPlanNode
+		want  []domain.VerificationRunPlanSummary
+	}{
+		{
+			name: "親子ノードを結果保存形式へ変換する",
+			nodes: []domain.ExecutionPlanNode{{
+				NodeType:      "Index Scan",
+				IndexName:     &indexName,
+				EstimatedRows: &estimatedRows,
+				Children: []domain.ExecutionPlanNode{{
+					NodeType:   "Seq Scan",
+					ActualRows: &actualRows,
+				}},
+			}},
+			want: []domain.VerificationRunPlanSummary{
+				{
+					Operation:     "SELECT * FROM orders",
+					NodeType:      "Index Scan",
+					EstimatedRows: &wantEstimatedRows,
+					UsesIndex:     true,
+				},
+				{
+					Operation:  "SELECT * FROM orders",
+					NodeType:   "Seq Scan",
+					ActualRows: &wantActualRows,
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := verificationRunPlanSummaries("SELECT * FROM orders", tt.nodes)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("verificationRunPlanSummaries() = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+// 検証実行終端処理確認
+func TestVerificationScenarioUseCaseFinishVerificationRun(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	tests := []struct {
+		name          string
+		runState      string
+		cause         error
+		requested     string
+		wantState     string
+		wantErrorCode apperr.Code
+	}{
+		{
+			name:          "準備失敗を失敗結果として保存する",
+			runState:      "prepared",
+			cause:         errors.New("inspect schema failed"),
+			requested:     "failed",
+			wantState:     "failed",
+			wantErrorCode: apperr.CodeVerificationRunFailed,
+		},
+		{
+			name:      "準備中の中断をキャンセル結果として保存する",
+			runState:  "canceling",
+			cause:     context.Canceled,
+			requested: "failed",
+			wantState: "canceled",
+		},
+		{
+			name:      "タイムアウトをキャンセル結果として保存する",
+			runState:  "prepared",
+			cause:     context.DeadlineExceeded,
+			requested: "failed",
+			wantState: "canceled",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repository := &verificationScenarioRepositoryStub{
+				runState:       tt.runState,
+				runFound:       true,
+				updateRunFound: true,
+				saveRunFound:   true,
+			}
+			profiles := verificationScenarioProfilesStub{
+				profiles: []domain.Profile{profile},
+				activeID: stringPointer(profile.ID),
+			}
+			useCase := NewVerificationScenarioUseCase(profiles, repository)
+
+			got, gotErr := useCase.finishVerificationRun(context.Background(), newVerificationRun("scenario-1", "run-1"), tt.requested, func(domain.VerificationRunPhaseCount) {}, 0, 1, tt.cause)
+			if tt.wantErrorCode != "" && !apperr.IsCode(gotErr, tt.wantErrorCode) {
+				t.Errorf("finishVerificationRun() error = %v, want code %q", gotErr, tt.wantErrorCode)
+			}
+			if tt.wantErrorCode == "" && gotErr != nil {
+				t.Errorf("finishVerificationRun() error = %v, want nil", gotErr)
+			}
+			if got.State != tt.wantState {
+				t.Errorf("State = %q, want %q", got.State, tt.wantState)
+			}
+			if repository.savedRun.State != tt.wantState {
+				t.Errorf("saved State = %q, want %q", repository.savedRun.State, tt.wantState)
+			}
+		})
+	}
+}
+
+// 検証シナリオ実行確認
+func TestVerificationScenarioUseCaseRunVerificationScenario(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	draft := newVerificationScenarioDraft(t)
+	scenario, err := draft.NewVerificationScenario("scenario-1", time.Now())
+	if err != nil {
+		t.Fatalf("NewVerificationScenario() error = %v", err)
+	}
+	schema := domain.Schema{
+		Tables: []domain.Table{
+			{
+				Namespace: "app",
+				Name:      "orders",
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "bigint",
+						IsPrimaryKey: true,
+					},
+				},
+			},
+			{
+				Namespace: "app",
+				Name:      "order_items",
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "bigint",
+						IsPrimaryKey: true,
+					},
+				},
+			},
+		},
+		ForeignKeys: []domain.ForeignKey{
+			{
+				FromTable:   "order_items",
+				FromColumns: []string{"order_id"},
+				ToTable:     "orders",
+				ToColumns:   []string{"id"},
+			},
+		},
+	}
+	if _, err := domain.NewVerificationRunPlan(scenario, schema); err != nil {
+		t.Fatalf("NewVerificationRunPlan() error = %v", err)
+	}
+	repository := &verificationScenarioRepositoryStub{
+		scenario:       scenario,
+		found:          true,
+		workspaceState: "test",
+		workspaceName:  "verification",
+		workspaceFound: true,
+		runState:       "prepared",
+		runFound:       true,
+		updateRunFound: true,
+		saveRunFound:   true,
+	}
+	execution := &verificationRunExecutionStub{
+		credential:      "secret",
+		credentialFound: true,
+		schema:          schema,
+	}
+	useCase := NewVerificationScenarioUseCaseWithExecution(
+		verificationScenarioProfilesStub{
+			profiles: []domain.Profile{
+				profile,
+			},
+			activeID: stringPointer(profile.ID),
+		},
+		repository,
+		nil,
+		execution,
+	)
+	var progress []domain.VerificationRunPhaseCount
+	got, runErr := useCase.RunVerificationScenario(context.Background(), scenario.ID, "run-1", func(count domain.VerificationRunPhaseCount) {
+		progress = append(progress, count)
+	})
+	if runErr != nil {
+		t.Fatalf("RunVerificationScenario() error = %v, saved run = %#v", runErr, repository.savedRun)
+	}
+	if got.State != "succeeded" {
+		t.Errorf("State = %q, want %q", got.State, "succeeded")
+	}
+	if gotMeasurements := len(got.Measurements); gotMeasurements != 1 {
+		t.Errorf("measurement count = %d, want 1", gotMeasurements)
+	}
+	if gotPlans := len(got.PlanSummaries); gotPlans != 1 {
+		t.Errorf("plan summary count = %d, want 1", gotPlans)
+	}
+	if gotProgress := len(progress); gotProgress != 34 {
+		t.Errorf("progress count = %d, want 34", gotProgress)
+	}
+	if gotStatements := len(execution.statements); gotStatements != 33 {
+		t.Errorf("executed statement count = %d, want 33", gotStatements)
+	}
+	if !useCase.CanRunVerificationScenario() {
+		t.Error("CanRunVerificationScenario() = false, want true")
+	}
+}
+
+// 検証シナリオ実行失敗分岐確認
+func TestVerificationScenarioUseCaseRunVerificationScenarioFailures(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	scenario, err := newVerificationScenarioDraft(t).NewVerificationScenario("scenario-1", time.Now())
+	if err != nil {
+		t.Fatalf("NewVerificationScenario() error = %v", err)
+	}
+	schema := domain.Schema{
+		Tables: []domain.Table{
+			{
+				Namespace: "app",
+				Name:      "orders",
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "bigint",
+						IsPrimaryKey: true,
+					},
+				},
+			},
+			{
+				Namespace: "app",
+				Name:      "order_items",
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "bigint",
+						IsPrimaryKey: true,
+					},
+				},
+			},
+		},
+		ForeignKeys: []domain.ForeignKey{
+			{
+				FromTable:   "order_items",
+				FromColumns: []string{"order_id"},
+				ToTable:     "orders",
+				ToColumns:   []string{"id"},
+			},
+		},
+	}
+	tests := []struct {
+		name       string
+		profiles   verificationScenarioProfilesStub
+		repository verificationScenarioRepositoryStub
+		execution  *verificationRunExecutionStub
+		ctx        context.Context
+		wantCode   apperr.Code
+	}{
+		{
+			name:      "実行先未注入",
+			execution: nil,
+			wantCode:  apperr.CodeVerificationRunFailed,
+		},
+		{
+			name: "プロファイル読込失敗",
+			profiles: verificationScenarioProfilesStub{
+				err: errors.New("load"),
+			},
+			execution: &verificationRunExecutionStub{},
+		},
+		{
+			name: "アクティブプロファイルなし",
+			profiles: verificationScenarioProfilesStub{
+				profiles: []domain.Profile{
+					profile,
+				},
+			},
+			execution: &verificationRunExecutionStub{},
+		},
+		{
+			name:      "ワークスペースなし",
+			execution: &verificationRunExecutionStub{},
+		},
+		{
+			name:      "資格情報なし",
+			execution: &verificationRunExecutionStub{},
+			wantCode:  apperr.CodeVerificationRunFailed,
+		},
+		{
+			name: "スキーマ取得失敗",
+			execution: &verificationRunExecutionStub{
+				credential:      "secret",
+				credentialFound: true,
+				inspectErr:      errors.New("inspect"),
+			},
+			wantCode: apperr.CodeVerificationRunFailed,
+		},
+		{
+			name: "削除SQL失敗",
+			execution: &verificationRunExecutionStub{
+				credential:      "secret",
+				credentialFound: true,
+				schema:          schema,
+				executeErr:      errors.New("delete"),
+				executeErrAt:    1,
+			},
+			wantCode: apperr.CodeVerificationRunFailed,
+		},
+		{
+			name: "計画取得失敗",
+			execution: &verificationRunExecutionStub{
+				credential:      "secret",
+				credentialFound: true,
+				schema:          schema,
+				explainErr:      errors.New("explain"),
+			},
+			wantCode: apperr.CodeVerificationRunFailed,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			profiles := tt.profiles
+			if profiles.profiles == nil && profiles.err == nil {
+				profiles = verificationScenarioProfilesStub{
+					profiles: []domain.Profile{
+						profile,
+					},
+					activeID: stringPointer(profile.ID),
+				}
+			}
+			repository := tt.repository
+			if repository.workspaceState == "" && tt.name != "ワークスペースなし" {
+				repository = verificationScenarioRepositoryStub{
+					scenario:       scenario,
+					found:          true,
+					workspaceState: "test",
+					workspaceName:  "verification",
+					workspaceFound: true,
+					runState:       "prepared",
+					runFound:       true,
+					updateRunFound: true,
+					saveRunFound:   true,
+				}
+			}
+			var useCase *VerificationScenarioUseCase
+			if tt.execution == nil {
+				useCase = NewVerificationScenarioUseCase(profiles, &repository)
+			} else {
+				useCase = NewVerificationScenarioUseCaseWithExecution(profiles, &repository, nil, tt.execution)
+			}
+			ctx := tt.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			_, gotErr := useCase.RunVerificationScenario(ctx, scenario.ID, "run-1", func(domain.VerificationRunPhaseCount) {})
+			if gotErr == nil {
+				t.Fatal("RunVerificationScenario() error = nil, want error")
+			}
+			if tt.wantCode != "" && !apperr.IsCode(gotErr, tt.wantCode) {
+				t.Errorf("RunVerificationScenario() error = %v, want code %q", gotErr, tt.wantCode)
+			}
+		})
+	}
+}
+
+// 検証シナリオ実行残存分岐確認
+func TestVerificationScenarioUseCaseRunVerificationScenarioRemainingBranches(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	scenario, err := newVerificationScenarioDraft(t).NewVerificationScenario("scenario-1", time.Now())
+	if err != nil {
+		t.Fatalf("NewVerificationScenario() error = %v", err)
+	}
+	schema := runnableVerificationRunSchema()
+	tests := []struct {
+		name       string
+		profiles   verificationScenarioProfilesStub
+		repository VerificationScenarioRepository
+		execution  *verificationRunExecutionStub
+		ctx        context.Context
+		wantNil    bool
+	}{
+		{
+			name: "アクティブプロファイルが一覧にない",
+			profiles: verificationScenarioProfilesStub{
+				profiles: []domain.Profile{},
+				activeID: stringPointer(profile.ID),
+			},
+			repository: runnableVerificationRunRepository(scenario),
+			execution:  runnableVerificationRunExecution(schema),
+		},
+		{
+			name: "状態リポジトリ未対応",
+			profiles: verificationScenarioProfilesStub{
+				profiles: []domain.Profile{
+					profile,
+				},
+				activeID: stringPointer(profile.ID),
+			},
+			repository: verificationScenarioRepositoryWithoutWorkspaceState{},
+			execution:  runnableVerificationRunExecution(schema),
+		},
+		{
+			name: "シナリオ未検出",
+			profiles: verificationScenarioProfilesStub{
+				profiles: []domain.Profile{
+					profile,
+				},
+				activeID: stringPointer(profile.ID),
+			},
+			repository: &verificationScenarioRepositoryStub{
+				workspaceState: "test",
+				workspaceName:  "verification",
+				workspaceFound: true,
+				saveRunFound:   true,
+			},
+			execution: runnableVerificationRunExecution(schema),
+		},
+		{
+			name:       "スキーマ取得中に中断する",
+			profiles:   runnableVerificationRunProfiles(profile),
+			repository: runnableVerificationRunRepository(scenario),
+			execution: func() *verificationRunExecutionStub {
+				ctx, cancel := context.WithCancel(context.Background())
+				execution := runnableVerificationRunExecution(schema)
+				execution.inspectErr = errors.New("inspect")
+				execution.inspectHook = cancel
+				_ = ctx
+
+				return execution
+			}(),
+			ctx:     canceledContext(),
+			wantNil: true,
+		},
+		{
+			name:       "実行計画生成失敗",
+			profiles:   runnableVerificationRunProfiles(profile),
+			repository: runnableVerificationRunRepository(scenario),
+			execution:  runnableVerificationRunExecution(domain.Schema{}),
+		},
+		{
+			name:       "状態更新失敗",
+			profiles:   runnableVerificationRunProfiles(profile),
+			repository: runnableVerificationRunRepositoryWithUpdateError(scenario),
+			execution:  runnableVerificationRunExecution(schema),
+		},
+		{
+			name:       "削除前に中断する",
+			profiles:   runnableVerificationRunProfiles(profile),
+			repository: runnableVerificationRunRepositoryWithCancel(scenario),
+			execution:  runnableVerificationRunExecution(schema),
+			ctx:        canceledContext(),
+			wantNil:    true,
+		},
+		{
+			name:       "投入SQL生成失敗",
+			profiles:   runnableVerificationRunProfiles(profile),
+			repository: runnableVerificationRunRepository(scenario),
+			execution:  runnableVerificationRunExecution(invalidInsertVerificationRunSchema()),
+		},
+		{
+			name:       "投入SQL実行失敗",
+			profiles:   runnableVerificationRunProfiles(profile),
+			repository: runnableVerificationRunRepository(scenario),
+			execution: func() *verificationRunExecutionStub {
+				execution := runnableVerificationRunExecution(schema)
+				execution.executeErr = errors.New("insert")
+				execution.executeErrAt = 2
+
+				return execution
+			}(),
+		},
+		{
+			name:       "計測SQL実行失敗",
+			profiles:   runnableVerificationRunProfiles(profile),
+			repository: runnableVerificationRunRepository(scenario),
+			execution: func() *verificationRunExecutionStub {
+				execution := runnableVerificationRunExecution(schema)
+				execution.executeErr = errors.New("measure")
+				execution.executeErrAt = 32
+
+				return execution
+			}(),
+		},
+		{
+			name:       "実行計画正規化失敗",
+			profiles:   runnableVerificationRunProfiles(profile),
+			repository: runnableVerificationRunRepository(scenario),
+			execution: func() *verificationRunExecutionStub {
+				execution := runnableVerificationRunExecution(schema)
+				execution.rawPlan = "invalid"
+
+				return execution
+			}(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := tt.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			useCase := NewVerificationScenarioUseCaseWithExecution(tt.profiles, tt.repository, nil, tt.execution)
+			_, gotErr := useCase.RunVerificationScenario(ctx, scenario.ID, "run-1", func(domain.VerificationRunPhaseCount) {})
+			if gotErr == nil && !tt.wantNil {
+				t.Fatal("RunVerificationScenario() error = nil, want error")
+			}
+			if gotErr != nil && tt.wantNil {
+				t.Errorf("RunVerificationScenario() error = %v, want nil", gotErr)
+			}
+		})
+	}
+}
+
+// 検証シナリオ実行中断分岐確認
+func TestVerificationScenarioUseCaseRunVerificationScenarioCancellationBranches(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	scenario, err := newVerificationScenarioDraft(t).NewVerificationScenario("scenario-1", time.Now())
+	if err != nil {
+		t.Fatalf("NewVerificationScenario() error = %v", err)
+	}
+	tests := []struct {
+		name  string
+		setup func(context.CancelFunc, *verificationScenarioRepositoryStub, *verificationRunExecutionStub)
+	}{
+		{
+			name: "削除前に中断する",
+			setup: func(cancel context.CancelFunc, repository *verificationScenarioRepositoryStub, _ *verificationRunExecutionStub) {
+				repository.updateRunHook = cancel
+			},
+		},
+		{
+			name: "投入前に中断する",
+			setup: func(cancel context.CancelFunc, _ *verificationScenarioRepositoryStub, execution *verificationRunExecutionStub) {
+				execution.executeHook = func(calls int) {
+					if calls == 2 {
+						cancel()
+					}
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			repository := runnableVerificationRunRepository(scenario)
+			execution := runnableVerificationRunExecution(runnableVerificationRunSchema())
+			tt.setup(cancel, repository, execution)
+			useCase := NewVerificationScenarioUseCaseWithExecution(runnableVerificationRunProfiles(profile), repository, nil, execution)
+			run, gotErr := useCase.RunVerificationScenario(ctx, scenario.ID, "run-1", func(domain.VerificationRunPhaseCount) {})
+			if gotErr != nil {
+				t.Fatalf("RunVerificationScenario() error = %v, want nil", gotErr)
+			}
+			if run.State != "canceled" {
+				t.Errorf("State = %q, want %q", run.State, "canceled")
+			}
+		})
+	}
+}
+
+// 検証シナリオ実行ウォームアップ分岐確認
+func TestVerificationScenarioUseCaseRunVerificationScenarioWarmupBranches(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	scenario, err := newVerificationScenarioDraft(t).NewVerificationScenario("scenario-1", time.Now())
+	if err != nil {
+		t.Fatalf("NewVerificationScenario() error = %v", err)
+	}
+	scenario.Definition["warmupRuns"] = float64(1)
+	repository := runnableVerificationRunRepository(scenario)
+	execution := runnableVerificationRunExecution(runnableVerificationRunSchema())
+	execution.executeErr = errors.New("measure")
+	execution.executeErrAt = 34
+	useCase := NewVerificationScenarioUseCaseWithExecution(runnableVerificationRunProfiles(profile), repository, nil, execution)
+	_, gotErr := useCase.RunVerificationScenario(context.Background(), scenario.ID, "run-1", func(domain.VerificationRunPhaseCount) {})
+	if gotErr == nil {
+		t.Fatal("RunVerificationScenario() error = nil, want error")
+	}
+}
+
+// 検証シナリオ実行ウォームアップ失敗確認
+func TestVerificationScenarioUseCaseRunVerificationScenarioWarmupFailure(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	scenario, err := newVerificationScenarioDraft(t).NewVerificationScenario("scenario-1", time.Now())
+	if err != nil {
+		t.Fatalf("NewVerificationScenario() error = %v", err)
+	}
+	scenario.Definition["warmupRuns"] = float64(1)
+	repository := runnableVerificationRunRepository(scenario)
+	execution := runnableVerificationRunExecution(runnableVerificationRunSchema())
+	execution.executeErr = errors.New("warmup")
+	execution.executeErrAt = 33
+	useCase := NewVerificationScenarioUseCaseWithExecution(runnableVerificationRunProfiles(profile), repository, nil, execution)
+	_, gotErr := useCase.RunVerificationScenario(context.Background(), scenario.ID, "run-1", func(domain.VerificationRunPhaseCount) {})
+	if gotErr == nil {
+		t.Fatal("RunVerificationScenario() error = nil, want error")
+	}
+}
+
+// 実行可能プロファイル生成
+func runnableVerificationRunProfiles(profile domain.Profile) verificationScenarioProfilesStub {
+	return verificationScenarioProfilesStub{
+		profiles: []domain.Profile{
+			profile,
+		},
+		activeID: stringPointer(profile.ID),
+	}
+}
+
+// 実行可能リポジトリ生成
+func runnableVerificationRunRepository(scenario domain.VerificationScenario) *verificationScenarioRepositoryStub {
+	return &verificationScenarioRepositoryStub{
+		scenario:       scenario,
+		found:          true,
+		workspaceState: "test",
+		workspaceName:  "verification",
+		workspaceFound: true,
+		runState:       "prepared",
+		runFound:       true,
+		updateRunFound: true,
+		saveRunFound:   true,
+	}
+}
+
+// 状態更新失敗リポジトリ生成
+func runnableVerificationRunRepositoryWithUpdateError(scenario domain.VerificationScenario) *verificationScenarioRepositoryStub {
+	repository := runnableVerificationRunRepository(scenario)
+	repository.updateRunErr = errors.New("update")
+
+	return repository
+}
+
+// 削除前中断リポジトリ生成
+func runnableVerificationRunRepositoryWithCancel(scenario domain.VerificationScenario) *verificationScenarioRepositoryStub {
+	repository := runnableVerificationRunRepository(scenario)
+	repository.updateRunHook = func() {}
+
+	return repository
+}
+
+// 実行可能実行先生成
+func runnableVerificationRunExecution(schema domain.Schema) *verificationRunExecutionStub {
+	return &verificationRunExecutionStub{
+		credential:      "secret",
+		credentialFound: true,
+		schema:          schema,
+	}
+}
+
+// 実行可能スキーマ生成
+func runnableVerificationRunSchema() domain.Schema {
+	return domain.Schema{
+		Tables: []domain.Table{
+			{
+				Namespace: "app",
+				Name:      "orders",
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "bigint",
+						IsPrimaryKey: true,
+					},
+				},
+			},
+			{
+				Namespace: "app",
+				Name:      "order_items",
+				Columns: []domain.Column{
+					{
+						Name:         "id",
+						DataType:     "bigint",
+						IsPrimaryKey: true,
+					},
+				},
+			},
+		},
+		ForeignKeys: []domain.ForeignKey{
+			{
+				FromTable:   "order_items",
+				FromColumns: []string{"order_id"},
+				ToTable:     "orders",
+				ToColumns:   []string{"id"},
+			},
+		},
+	}
+}
+
+// 投入SQL生成失敗スキーマ生成
+func invalidInsertVerificationRunSchema() domain.Schema {
+	schema := runnableVerificationRunSchema()
+	schema.Tables[0].Columns[0].DefaultValue = stringPointer("generated")
+	schema.Tables[1].Columns = append(schema.Tables[1].Columns, domain.Column{
+		Name:     "order_id",
+		DataType: "bigint",
+	})
+
+	return schema
+}
+
+// 中断済みコンテキスト生成
+func canceledContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	return ctx
+}
+
+// 検証実行終端化失敗分岐確認
+func TestVerificationScenarioUseCaseFinishVerificationRunAtomicallyFailures(t *testing.T) {
+	profile, err := domain.NewProfile("profile-1", "Local", domain.DBTypeMySQL, "localhost", 3306, "app", "", "user")
+	if err != nil {
+		t.Fatalf("NewProfile() error = %v", err)
+	}
+	tests := []struct {
+		name       string
+		profiles   verificationScenarioProfilesStub
+		repository *verificationScenarioRepositoryStub
+		run        domain.VerificationRun
+		wantCode   apperr.Code
+	}{
+		{
+			name: "実行IDなし",
+			profiles: verificationScenarioProfilesStub{
+				profiles: []domain.Profile{
+					profile,
+				},
+				activeID: stringPointer(profile.ID),
+			},
+			repository: &verificationScenarioRepositoryStub{},
+			run:        domain.VerificationRun{},
+			wantCode:   apperr.CodeValidationFailed,
+		},
+		{
+			name: "保存失敗",
+			profiles: verificationScenarioProfilesStub{
+				profiles: []domain.Profile{
+					profile,
+				},
+				activeID: stringPointer(profile.ID),
+			},
+			repository: &verificationScenarioRepositoryStub{
+				saveRunFound: true,
+				saveRunErr:   errors.New("save"),
+			},
+			run:      newVerificationRun("scenario-1", "run-1"),
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+		{
+			name: "保存対象なし",
+			profiles: verificationScenarioProfilesStub{
+				profiles: []domain.Profile{
+					profile,
+				},
+				activeID: stringPointer(profile.ID),
+			},
+			repository: &verificationScenarioRepositoryStub{},
+			run:        newVerificationRun("scenario-1", "run-1"),
+			wantCode:   apperr.CodeScenarioNotFound,
+		},
+		{
+			name: "終端状態不整合",
+			profiles: verificationScenarioProfilesStub{
+				profiles: []domain.Profile{
+					profile,
+				},
+				activeID: stringPointer(profile.ID),
+			},
+			repository: &verificationScenarioRepositoryStub{
+				saveRunFound: true,
+			},
+			run:      newVerificationRun("scenario-1", "run-1"),
+			wantCode: apperr.CodeScenarioStoreFailed,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			useCase := NewVerificationScenarioUseCase(tt.profiles, tt.repository)
+			_, gotErr := useCase.finishVerificationRunAtomically(context.Background(), tt.run, "succeeded")
+			if !apperr.IsCode(gotErr, tt.wantCode) {
+				t.Errorf("finishVerificationRunAtomically() error = %v, want code %q", gotErr, tt.wantCode)
+			}
+		})
+	}
+	noResultUseCase := NewVerificationScenarioUseCase(
+		verificationScenarioProfilesStub{
+			profiles: []domain.Profile{profile},
+			activeID: stringPointer(profile.ID),
+		},
+		verificationScenarioRepositoryWithoutWorkspaceState{},
+	)
+	_, noResultErr := noResultUseCase.finishVerificationRunAtomically(context.Background(), newVerificationRun("scenario-1", "run-1"), "succeeded")
+	if !apperr.IsCode(noResultErr, apperr.CodeScenarioStoreFailed) {
+		t.Errorf("finishVerificationRunAtomically() error = %v, want code %q", noResultErr, apperr.CodeScenarioStoreFailed)
+	}
+}
+
 type synchronizedVerificationRunRepository struct {
 	*repository.SQLiteVerificationScenarioRepository
 	busyChecked chan struct{}
@@ -114,6 +1081,7 @@ type verificationScenarioRepositoryStub struct {
 	saveRunCalls           int
 	updateRunFound         bool
 	updateRunErr           error
+	updateRunHook          func()
 	updateRunCalls         int
 	cancelRunFound         bool
 	cancelRunErr           error
@@ -139,6 +1107,64 @@ type verificationWorkspaceStub struct {
 	createErr   error
 	deleteCalls int
 	deleteErr   error
+}
+
+type verificationRunExecutionStub struct {
+	credential      string
+	credentialFound bool
+	credentialErr   error
+	schema          domain.Schema
+	inspectErr      error
+	executeErr      error
+	executeErrAt    int
+	executeCalls    int
+	explainErr      error
+	rawPlan         string
+	statements      []string
+	inspectHook     func()
+	executeHook     func(int)
+}
+
+// 資格情報取得再現
+func (s *verificationRunExecutionStub) GetCredential(string) (string, bool, error) {
+	return s.credential, s.credentialFound, s.credentialErr
+}
+
+// スキーマ取得再現
+func (s *verificationRunExecutionStub) InspectSchema(context.Context, domain.Profile, string) (domain.Schema, error) {
+	if s.inspectHook != nil {
+		s.inspectHook()
+	}
+
+	return s.schema, s.inspectErr
+}
+
+// SQL実行再現
+func (s *verificationRunExecutionStub) ExecuteWorkspaceSQL(_ context.Context, _ domain.Profile, _ string, _ string, statement string, _ domain.WorkspaceSQLKind) (domain.WorkspaceSQLResult, error) {
+	s.statements = append(s.statements, statement)
+	s.executeCalls++
+	if s.executeHook != nil {
+		s.executeHook(s.executeCalls)
+	}
+	if s.executeErr != nil && s.executeCalls == s.executeErrAt {
+		return domain.WorkspaceSQLResult{}, s.executeErr
+	}
+
+	return domain.WorkspaceSQLResult{
+		ElapsedMS: 1,
+		Rows: [][]any{
+			{},
+		},
+	}, nil
+}
+
+// 実行計画取得再現
+func (s *verificationRunExecutionStub) ExplainWorkspaceSQL(context.Context, domain.Profile, string, string, string) (string, error) {
+	if s.rawPlan == "" {
+		return `{"query_block":{"table":{"table_name":"orders"}}}`, s.explainErr
+	}
+
+	return s.rawPlan, s.explainErr
 }
 
 // プロファイル読込再現
@@ -299,6 +1325,19 @@ func (s *verificationScenarioRepositoryStub) SaveVerificationRunResult(_ context
 	return s.saveRunFound, s.saveRunErr
 }
 
+// 実行終端化再現
+func (s *verificationScenarioRepositoryStub) FinishVerificationRun(_ context.Context, profileID string, run domain.VerificationRun) (string, bool, error) {
+	s.profileID = profileID
+	s.savedRun = run
+	s.saveRunCalls++
+	if s.runState == "canceling" {
+		run.State = "canceled"
+		s.savedRun = run
+	}
+
+	return run.State, s.saveRunFound, s.saveRunErr
+}
+
 // 実行中run取得再現
 func (s *verificationScenarioRepositoryStub) GetActiveVerificationRun(context.Context, string, string) (string, string, bool, error) {
 	return s.activeRunID, s.activeRunState, s.activeRunFound, s.activeRunErr
@@ -307,6 +1346,9 @@ func (s *verificationScenarioRepositoryStub) GetActiveVerificationRun(context.Co
 // 実行状態更新再現
 func (s *verificationScenarioRepositoryStub) UpdateVerificationRunState(context.Context, string, string, string) (bool, error) {
 	s.updateRunCalls++
+	if s.updateRunHook != nil {
+		s.updateRunHook()
+	}
 
 	return s.updateRunFound, s.updateRunErr
 }
@@ -1072,6 +2114,113 @@ func verificationScenarioDefinition() map[string]any {
 		"warmupRuns":       0,
 		"iterations":       1,
 		"timeLimitSeconds": 1,
+	}
+}
+
+// 検証実行補助関数確認
+func TestVerificationRunHelpers(t *testing.T) {
+	defaultColumn := domain.Column{
+		Name:     "id",
+		DataType: "integer",
+	}
+	defaultValue := stringPointer("generated")
+	tests := []struct {
+		name  string
+		check func(t *testing.T)
+	}{
+		{
+			name: "識別子をDB種別ごとに引用する",
+			check: func(t *testing.T) {
+				if got, want := verificationRunIdentifier(domain.DBTypeMySQL, "a`b"), "`a``b`"; got != want {
+					t.Errorf("verificationRunIdentifier() = %q, want %q", got, want)
+				}
+				if got, want := verificationRunIdentifier(domain.DBTypePostgres, `a"b`), `"a""b"`; got != want {
+					t.Errorf("verificationRunIdentifier() = %q, want %q", got, want)
+				}
+			},
+		},
+		{
+			name: "列型ごとの決定値を生成する",
+			check: func(t *testing.T) {
+				values := map[string]string{
+					"boolean":   "FALSE",
+					"uuid":      "'00000000-0000-0000-0000-000000000002'",
+					"json":      "'{\"value\":2}'",
+					"date":      "'2020-01-02'",
+					"timestamp": "'2020-01-01 00:00:02'",
+					"varchar":   "'v2'",
+					"integer":   "2",
+				}
+				for dataType, want := range values {
+					if got := verificationRunColumnValue(dataType, 2); got != want {
+						t.Errorf("verificationRunColumnValue(%q) = %q, want %q", dataType, got, want)
+					}
+				}
+				if got, want := verificationRunColumnValue("boolean", 1), "TRUE"; got != want {
+					t.Errorf("verificationRunColumnValue() = %q, want %q", got, want)
+				}
+			},
+		},
+		{
+			name: "外部キー生成可否と参照先を判定する",
+			check: func(t *testing.T) {
+				tables := []domain.VerificationRunPlanTable{
+					{
+						Name:     "parents",
+						RowCount: 2,
+						Columns: []domain.Column{
+							defaultColumn,
+						},
+					},
+				}
+				key := domain.ForeignKey{
+					FromTable:   "children",
+					FromColumns: []string{"parent_id"},
+					ToTable:     "parents",
+					ToColumns:   []string{"id"},
+				}
+				if got := verificationRunCanGenerateForeignKey(tables, key); !got {
+					t.Error("verificationRunCanGenerateForeignKey() = false, want true")
+				}
+				if got := verificationRunCanGenerateForeignKey(tables, domain.ForeignKey{
+					FromColumns: []string{
+						"a",
+						"b",
+					},
+					ToColumns: []string{"id"},
+				}); got {
+					t.Error("verificationRunCanGenerateForeignKey() = true, want false")
+				}
+				if got := verificationRunCanGenerateForeignKey([]domain.VerificationRunPlanTable{
+					{
+						Name: "parents",
+						Columns: []domain.Column{
+							{
+								Name:         "id",
+								DefaultValue: defaultValue,
+							},
+						},
+					},
+				}, key); got {
+					t.Error("verificationRunCanGenerateForeignKey() = true, want false")
+				}
+				if got := verificationRunCanGenerateForeignKey([]domain.VerificationRunPlanTable{{Name: "other"}}, key); got {
+					t.Error("verificationRunCanGenerateForeignKey() = true, want false")
+				}
+				if got := verificationRunCanGenerateForeignKey([]domain.VerificationRunPlanTable{{Name: "parents"}}, key); got {
+					t.Error("verificationRunCanGenerateForeignKey() = true, want false")
+				}
+				if _, found := verificationRunForeignKey("children", "other", []domain.ForeignKey{key}); found {
+					t.Error("verificationRunForeignKey() found = true, want false")
+				}
+				if got := verificationRunTableRows(tables, "missing"); got != 0 {
+					t.Errorf("verificationRunTableRows() = %d, want 0", got)
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, tt.check)
 	}
 }
 
