@@ -6,6 +6,7 @@ import "../src/index.css";
 sb.mock(
   import("../src/features/connection-profiles/services/connectionProfiles.ts"),
 );
+sb.mock(import("../src/features/workspace/services/workspace.ts"));
 
 const preview: Preview = {
   decorators: [
